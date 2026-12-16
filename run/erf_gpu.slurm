@@ -13,27 +13,41 @@
 # V100 instead (faster in double precision; build first with ERF_GPU=v100 build/build_gpu.slurm):
 #   ERF_GPU=v100 ... sbatch -p gpu-v100 --export=ALL run/erf_gpu.slurm
 # 1 km + 250 m only (no 50 m level, ~15x cheaper): ERF_INPUTS=inputs_drycreek_250m
+# East River, Colorado (3 km + 1 km, see setup/eastriver/README.md): ERF_SETUP=setup/eastriver, with the dates
+# given (only Dry Creek has defaults). ERF_SETUP is the folder that holds the inputs file and namelist.erf;
+# the inputs file defaults to inputs_drycreek in setup and to inputs_<folder name> elsewhere.
+#   ERF_SETUP=setup/eastriver ERF_CASE=/bsuscratch/$USER/erf/cases/eastriver_test ERF_START="YYYY-MM-DD HH:00:00" \
+#   ERF_END="YYYY-MM-DD HH:00:00" sbatch -J erf-eastriver --export=ALL run/erf_gpu.slurm
 # CPU instead: ERF_EXE=$ERF_ROOT/install-cpu/... sbatch -p bsudfq --gres=none --exclusive -n 48 ... (same script)
 # Restart: ERF_RESTART=chk00123 (a checkpoint directory in $ERF_CASE/erf) sbatch --export=ALL run/erf_gpu.slurm
 set -euo pipefail
 # Variables are ERF_-prefixed so other models' jobs (SCHNAPS, WRF, ParFlow use CASE, START, ...) can't leak in.
-for p in CASE:ERF_CASE START:ERF_START END:ERF_END EXE:ERF_EXE RESTART:ERF_RESTART; do o=${p%%:*} n=${p#*:}
+for p in CASE:ERF_CASE SETUP:ERF_SETUP INPUTS:ERF_INPUTS START:ERF_START END:ERF_END EXE:ERF_EXE RESTART:ERF_RESTART; do o=${p%%:*} n=${p#*:}
   [ -n "${!o:-}" ] && [ -z "${!n:-}" ] && echo "note: $o is set but ignored here; this script reads $n"; done
 REPO=$SLURM_SUBMIT_DIR
 source $REPO/build/env_gpu.sh
 : ${ERF_CASE:?set ERF_CASE}
-ERF_START=${ERF_START:-2015-12-18 18:00:00}; ERF_END=${ERF_END:-2015-12-19 06:00:00}
+ERF_SETUP=${ERF_SETUP:-setup}             # folder in this repository (or an absolute path)
+case $ERF_SETUP in /*) SETUP_DIR=$ERF_SETUP;; *) SETUP_DIR=$REPO/$ERF_SETUP;; esac
+if [ "$ERF_SETUP" = setup ]; then
+  ERF_INPUTS=${ERF_INPUTS:-inputs_drycreek}; ERF_START=${ERF_START:-2015-12-18 18:00:00}; ERF_END=${ERF_END:-2015-12-19 06:00:00}
+fi
+ERF_INPUTS=${ERF_INPUTS:-inputs_$(basename $SETUP_DIR)}
+[ -f $SETUP_DIR/$ERF_INPUTS ] && [ -f $SETUP_DIR/namelist.erf ] || { echo "ERF_SETUP: no $ERF_INPUTS and namelist.erf in $SETUP_DIR" >&2; exit 1; }
+: ${ERF_START:?set ERF_START ("YYYY-MM-DD HH:00:00"); only the Dry Creek setup has default dates}
+: ${ERF_END:?set ERF_END ("YYYY-MM-DD HH:00:00")}
 G=gpu; [ "${ERF_GPU:-l40s}" != l40s ] && G=gpu-$ERF_GPU
 ERF_EXE=${ERF_EXE:-$(find $ERF_ROOT/install-$G $ERF_ROOT/build-$G -name 'erf_exec' -type f 2>/dev/null | head -1)}
 [ -n "$ERF_EXE" ] || { echo "no erf_exec in $ERF_ROOT/install-$G: build it with ERF_GPU=${ERF_GPU:-l40s} build/build_gpu.slurm"; exit 1; }
 cd $ERF_CASE/erf
-sed -e "s|__START__|$ERF_START|" -e "s|__END__|$ERF_END|" $REPO/setup/${ERF_INPUTS:-inputs_drycreek} > inputs
+sed -e "s|__START__|$ERF_START|" -e "s|__END__|$ERF_END|" $SETUP_DIR/$ERF_INPUTS > inputs
 [ -n "${ERF_RESTART:-}" ] && echo "erf.restart = $ERF_RESTART" >> inputs
-cp $REPO/setup/namelist.erf .
+cp $SETUP_DIR/namelist.erf .
 cp $ERF_ROOT/data/NoahmpTable.TBL $ERF_ROOT/data/rrtmgp-*.nc .
 ulimit -s unlimited          # Noah-MP's Fortran driver, as for CLM in ParFlow
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv || echo "nvidia-smi not permitted here; carrying on"   # informational only
 echo "exe: $ERF_EXE"
+echo "inputs: $SETUP_DIR/$ERF_INPUTS  $ERF_START to $ERF_END"
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}  $(ls /dev/nvidia[0-9]* 2>/dev/null | tr '\n' ' ')"
 # mpirun, not srun: an srun step on Borah doesn't see the job's GPU (CUDA error 100, "no CUDA-capable
 # device"), and Borah's OpenMPI has no Slurm PMI anyway. The SCHNAPS GPU jobs launch the same way.

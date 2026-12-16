@@ -6,11 +6,16 @@
 #SBATCH -n 16
 #SBATCH -t 04:00:00
 #SBATCH -o erf-wps-real-%j.log
-# HRRR -> WPS (geogrid, ungrib, metgrid) -> real.exe -> wrfinput_d01..d03 + wrfbdy_d01 for ERF.
+# HRRR -> WPS (geogrid, ungrib, metgrid) -> real.exe -> wrfinput_d01..d0N + wrfbdy_d01 for ERF.
 # Uses Borah's Intel WPS 4.6.0 / WRF 4.7.1 modules unless ERF_WRF_ENV=/path/env.sh (your own build, e.g. from
 # idaho-summer-precip's build_wrf_wvt.sh) or WPS_DIR and WRF_DIR point at your own build.
 #   ERF_GEOG_DIR=/path/to/WPS_GEOG ERF_CASE=/bsuscratch/$USER/erf/cases/drycreek_dec2015 \
 #   ERF_START=2015-12-18_18 ERF_END=2015-12-19_06 sbatch --export=ALL run/wps_real.slurm
+# ERF_SETUP picks the folder with namelist.wps and namelist.input: setup (Dry Creek, three domains, the default)
+# or setup/eastriver (East River, Colorado, two domains; see setup/eastriver/README.md). The number of domains
+# is read from namelist.wps. Only Dry Creek has default dates.
+#   ERF_SETUP=setup/eastriver ERF_GEOG_DIR=/path/to/WPS_GEOG ERF_CASE=/bsuscratch/$USER/erf/cases/eastriver_test \
+#   ERF_START=YYYY-MM-DD_HH ERF_END=YYYY-MM-DD_HH sbatch --export=ALL run/wps_real.slurm
 # ERF_UNGRIB_EXE=/path/ungrib.exe uses another WPS build's ungrib (its intermediate files work with metgrid 4.6);
 # ERF_EXTRA_MODULES="..." loads extra modules that build needs.
 # ERF_REAL_ONLY=1 reruns only real.exe if every met_em file is readable, else reruns metgrid on the
@@ -18,12 +23,20 @@
 # Fetch HRRR first (login node is fine): python setup/hrrr_wps.py ... --out $ERF_CASE/hrrr
 set -euo pipefail
 # Variables are ERF_-prefixed so other models' jobs (SCHNAPS, WRF, ParFlow use CASE, START, ...) can't leak in.
-for p in CASE:ERF_CASE START:ERF_START END:ERF_END ENV_SH:ERF_WRF_ENV GEOG_DIR:ERF_GEOG_DIR GEOGRES:ERF_GEOGRES GEOGRID_TBL:ERF_GEOGRID_TBL UNGRIB_EXE:ERF_UNGRIB_EXE EXTRA_MODULES:ERF_EXTRA_MODULES REAL_ONLY:ERF_REAL_ONLY METGRID_NP:ERF_METGRID_NP; do o=${p%%:*} n=${p#*:}
+for p in CASE:ERF_CASE SETUP:ERF_SETUP START:ERF_START END:ERF_END ENV_SH:ERF_WRF_ENV GEOG_DIR:ERF_GEOG_DIR GEOGRES:ERF_GEOGRES GEOGRID_TBL:ERF_GEOGRID_TBL UNGRIB_EXE:ERF_UNGRIB_EXE EXTRA_MODULES:ERF_EXTRA_MODULES REAL_ONLY:ERF_REAL_ONLY METGRID_NP:ERF_METGRID_NP; do o=${p%%:*} n=${p#*:}
   [ -n "${!o:-}" ] && [ -z "${!n:-}" ] && echo "note: $o is set but ignored here; this script reads $n"; done
 REPO=$SLURM_SUBMIT_DIR
 : ${ERF_GEOG_DIR:?set ERF_GEOG_DIR to the WPS static geography data}
 : ${ERF_CASE:?set ERF_CASE}
-ERF_START=${ERF_START:-2015-12-18_18}; ERF_END=${ERF_END:-2015-12-19_06}
+ERF_SETUP=${ERF_SETUP:-setup}             # folder in this repository (or an absolute path) with the two namelists
+case $ERF_SETUP in /*) SETUP_DIR=$ERF_SETUP;; *) SETUP_DIR=$REPO/$ERF_SETUP;; esac
+[ -f $SETUP_DIR/namelist.wps ] && [ -f $SETUP_DIR/namelist.input ] || { echo "ERF_SETUP: no namelist.wps and namelist.input in $SETUP_DIR" >&2; exit 1; }
+NDOM=$(sed -n 's/^ *max_dom *= *\([0-9][0-9]*\).*/\1/p' $SETUP_DIR/namelist.wps | head -1)
+[ -n "$NDOM" ] || { echo "no max_dom in $SETUP_DIR/namelist.wps" >&2; exit 1; }
+LAST=d0$NDOM                              # the innermost domain
+if [ "$ERF_SETUP" = setup ]; then ERF_START=${ERF_START:-2015-12-18_18}; ERF_END=${ERF_END:-2015-12-19_06}; fi
+: ${ERF_START:?set ERF_START (YYYY-MM-DD_HH); only the Dry Creek setup has default dates}
+: ${ERF_END:?set ERF_END (YYYY-MM-DD_HH)}
 ERF_GEOGRES=${ERF_GEOGRES:-default}       # e.g. "schnaps_topo+default" once the SCHNAPS terrain is in ERF_GEOG_DIR
 
 if [ -n "${ERF_WRF_ENV:-}" ]; then
@@ -53,6 +66,11 @@ par() { local n=$1; shift; if ldd $1 | grep -q libmpi; then mpirun -np $n --bind
 link_grib() { local i=0 L=ABCDEFGHIJKLMNOPQRSTUVWXYZ f
   for f in "$@"; do ln -sf "$f" "GRIBFILE.${L:i/676%26:1}${L:i/26%26:1}${L:i%26:1}"; i=$((i + 1)); done; }
 echo "geogrid: $GEOGRID  ungrib: $UNGRIB  metgrid: $METGRID  real.exe: $REALEXE"
+echo "setup: $SETUP_DIR ($NDOM domains)  $ERF_START to $ERF_END"
+# Python for setup/hrrr_vtable.py (standard library) and, after real.exe, setup/wrfbdy_hydrometeors.py (netCDF4
+# and numpy, e.g. the schnaps-forcing env's python). Checked here so that the job stops before WPS, not after real.exe.
+PY=${ERF_PYTHON:-python3}
+$PY -c "import netCDF4, numpy" || { echo "ERF_PYTHON ($PY) needs netCDF4 and numpy for setup/wrfbdy_hydrometeors.py" >&2; exit 1; }
 
 fill() {  # fill() template out: substitute dates and paths
   local y0=${ERF_START:0:4} m0=${ERF_START:5:2} d0=${ERF_START:8:2} h0=${ERF_START:11:2}
@@ -65,18 +83,14 @@ fill() {  # fill() template out: substitute dates and paths
 
 mkdir -p $ERF_CASE/wps $ERF_CASE/real $ERF_CASE/erf
 cd $ERF_CASE/wps
-fill $REPO/setup/namelist.wps namelist.wps
+fill $SETUP_DIR/namelist.wps namelist.wps
 mkdir -p geogrid metgrid
 ln -sf $WPS_DIR/geogrid/GEOGRID.TBL.ARW geogrid/GEOGRID.TBL 2>/dev/null || ln -sf $WPS_DIR/geogrid/GEOGRID.TBL geogrid/
 [ -n "${ERF_GEOGRID_TBL:-}" ] && ln -sf $ERF_GEOGRID_TBL geogrid/GEOGRID.TBL     # custom table with schnaps_topo
 ln -sf $WPS_DIR/metgrid/METGRID.TBL.ARW metgrid/METGRID.TBL 2>/dev/null || ln -sf $WPS_DIR/metgrid/METGRID.TBL metgrid/
-# WPS's Vtable.raphrrr with PMSL read from PRMSL (our wrfnat records have PRMSL, not MSLMA). Without sea-level
-# pressure, real.exe interpolates hydrometeors with an unset order: WRF 4.3.3 stops ("pal, linear is
-# about as low as we go"); Borah's 4.7.1 likely segfaulted for the same reason.
-ln -sf $REPO/setup/Vtable.hrrr Vtable
-ncdump -k geo_em.d03.nc >/dev/null 2>&1 || par 4 $GEOGRID
-# Nests get met_em files only at the start time, so a full set is all hours of d01 plus one d02 and one d03
-met_ok() { ls met_em.d03.* >/dev/null 2>&1 || return 1
+ncdump -k geo_em.$LAST.nc >/dev/null 2>&1 || par 4 $GEOGRID
+# Nests get met_em files only at the start time, so a full set is all hours of d01 plus one file per nest
+met_ok() { ls met_em.$LAST.* >/dev/null 2>&1 || return 1
            for f in met_em.d0*; do ncdump -k $f >/dev/null 2>&1 || { echo "unreadable: $f" >&2; return 1; }; done; }
 if [ -n "${ERF_REAL_ONLY:-}" ] && met_ok; then
   echo "ERF_REAL_ONLY: reusing the existing met_em files"
@@ -84,6 +98,14 @@ else
   if [ -z "${ERF_REAL_ONLY:-}" ] || ! ls HRRR:* >/dev/null 2>&1; then
     rm -f GRIBFILE.* HRRR:*
     link_grib $ERF_CASE/hrrr/hrrr.*.grib2
+    # ungrib picks records by GRIB2 code and silently drops a field whose code is not in the Vtable. HRRR names
+    # sea-level pressure PRMSL in the 2015 files and MSLMA in the 2021-23 files, with different codes (cloud ice
+    # and canopy water changed too), so setup/hrrr_vtable.py reads the codes in these HRRR files and writes the
+    # Vtable to match; for the 2015 files that is setup/Vtable.hrrr unchanged. It stops the job if a file has no
+    # sea-level pressure: without it, real.exe interpolates hydrometeors with an unset order (WRF 4.3.3 stops
+    # with "pal, linear is about as low as we go"; Borah's 4.7.1 likely segfaulted for the same reason).
+    rm -f Vtable                         # earlier runs left a link into the repository here; never write through it
+    $PY $REPO/setup/hrrr_vtable.py $REPO/setup/Vtable.hrrr $ERF_CASE/hrrr/hrrr.*.grib2 > Vtable
     $UNGRIB
   else
     echo "ERF_REAL_ONLY: reusing ungrib output, rerunning metgrid"
@@ -95,14 +117,14 @@ fi
 ls met_em.d0* | head -3
 
 cd $ERF_CASE/real
-fill $REPO/setup/namelist.input namelist.input
+fill $SETUP_DIR/namelist.input namelist.input
 ln -sf $ERF_CASE/wps/met_em.d0* .
 for f in $WRF_DIR/run/*.TBL $WRF_DIR/run/*_DATA $WRF_DIR/run/*.formatted; do [ -e $f ] && ln -sf $f .; done
 ulimit -s unlimited          # real.exe segfaults in vertical interpolation with the default 8 MB stack
 mpirun -np ${SLURM_NTASKS:-16} --bind-to core $REALEXE
 tail -2 rsl.out.0000
 # real.exe leaves QCLOUD/QRAIN/QICE/QSNOW/QGRAUP zero in wrfbdy; fill them from the hourly wrfinput files.
-# Needs Python with netCDF4 (ERF_PYTHON, e.g. the schnaps-forcing env's python).
-${ERF_PYTHON:-python3} $REPO/setup/wrfbdy_hydrometeors.py wrfbdy_d01 'wrfinput_d01.*'
-cp wrfinput_d01 wrfinput_d02 wrfinput_d03 wrfbdy_d01 $ERF_CASE/erf/
-echo "ERF inputs ready in $ERF_CASE/erf. Next: sbatch --export=ALL run/erf_gpu.slurm"
+$PY $REPO/setup/wrfbdy_hydrometeors.py wrfbdy_d01 'wrfinput_d01.*'
+for d in $(seq 1 $NDOM); do cp wrfinput_d0$d $ERF_CASE/erf/; done
+cp wrfbdy_d01 $ERF_CASE/erf/
+echo "ERF inputs ready in $ERF_CASE/erf. Next: sbatch --export=ALL run/erf_gpu.slurm (with the same ERF_SETUP)"

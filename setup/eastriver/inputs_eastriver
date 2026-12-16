@@ -1,0 +1,107 @@
+# ERF over the East River, Colorado (ARM SAIL at Gothic), 3 km -> 1 km, on Will Rudisill's East River WRF grid.
+# Grids match setup/eastriver/namelist.wps: level 0 = WPS d01 (229 x 235 cells at 3 km), level 1 = WPS d02
+# (348 x 390 cells at 1 km; wrfinput_d02 supplies its terrain, land and initial state). run/erf_gpu.slurm sets the
+# dates (ERF_SETUP=setup/eastriver). Physics and numerics are those of setup/inputs_drycreek_250m; the lines that
+# differ are the grid, the nest box, the time step, the radiation interval and CO2.
+# Not yet run: see setup/eastriver/README.md for what was checked and what was not.
+# ERF aborts on a key given twice: change values here or on the command line, not both.
+start_datetime = "__START__"
+stop_datetime  = "__END__"
+
+# ---- Level 0 (= wrfinput_d01) ---------------------------------------------------------
+geometry.prob_extent = 687000. 705000. 20000.   # 229 x 235 cells of 3 km; z top is overwritten by the wrfinput heights
+amr.n_cell           = 229 235 60               # 60 = e_vert - 1 in setup/eastriver/namelist.input
+geometry.is_periodic = 0 0 0
+xlo.type = "Outflow"
+xhi.type = "Outflow"
+ylo.type = "Outflow"
+yhi.type = "Outflow"
+zlo.type = "surface_layer"
+zhi.type = "SlipWall"
+erf.most.average_policy = 1
+erf.most.zref = 10.0                # YSU needs the surface layer at exactly 10 m (WRF's 10 m wind)
+erf.most.use_interpolation = true   # without it, zref snaps to the first cell centre
+
+# ---- Nests as static refinement (one-way, like the SCHNAPS nests) -------------------
+amr.max_level      = 1
+amr.ref_ratio_vect = 3 3 1   # WRF's parent_grid_ratio; ERF takes 2, 3 or 4
+amr.blocking_factor = 1      # 229 x 235 cells (WRF d01) are odd numbers;
+                              # 1 also keeps the nest exactly on the wrfinput_d02 footprint
+amr.max_grid_size   = 128
+erf.refinement_indicators = d02
+erf.d02.in_box_lo = 129000. 138000. 0.      # d02 starts at d01 cell (44, 47): 43 and 46 cells of 3 km
+erf.d02.in_box_hi = 477000. 528000. 20000.  # + 348 x 390 km (116 x 130 d01 cells)
+erf.d02.max_level = 1
+erf.coupling_type = "OneWay"
+
+# ---- Initial and boundary data (run/wps_real.slurm) -------------------------------------
+erf.init_type      = "WRFInput"
+erf.nc_init_file_0 = "wrfinput_d01"
+erf.nc_init_file_1 = "wrfinput_d02"
+erf.nc_bdy_file    = "wrfbdy_d01"
+erf.use_real_bcs   = true
+erf.real_width     = 5
+erf.use_wrf_bdy_density  = true
+erf.use_wrf_bdy_qc_qi    = true          # HRRR cloud water, rain, ice, snow and graupel come in at the boundary
+erf.bdy_moist_nudge_type = 3             # (wrfbdy filled by setup/wrfbdy_hydrometeors.py; real.exe leaves them 0)
+erf.bdy_nudge_factor     = 10.0
+erf.terrain_type      = StaticFittedMesh
+erf.terrain_smoothing = 1
+erf.amr_terrain_refinement = transform   # the nest keeps its own wrfinput_d02 terrain, blended into the
+                                         # mesh interpolated from the parent (required with smoothing)
+
+# ---- Time step ----------------------------------------------------------------------------
+erf.fixed_dt     = 15.0                   # 3 km (Rudisill's WRF: adaptive, 9-24 s on d01 and 3-8 s on d02)
+erf.dt_ref_ratio = 3                      # 5 s at 1 km, the step the Dry Creek 1 km level uses
+erf.fixed_mri_dt_ratio = 6
+
+# ---- Numerics (as ERF's WPS examples) ---------------------------------------------------
+erf.dycore_horiz_adv_type  = Upwind_5th
+erf.dycore_vert_adv_type   = Upwind_3rd
+erf.dryscal_horiz_adv_type = WENO5
+erf.dryscal_vert_adv_type  = WENO5
+erf.moistscal_horiz_adv_type = WENO5
+erf.moistscal_vert_adv_type  = WENO5
+erf.implicit_before_substep     = true
+erf.implicit_thermal_diffusion  = true
+erf.implicit_moisture_diffusion = true
+erf.implicit_momentum_diffusion = true
+erf.vert_implicit_fac           = 1. 1. 0.
+
+# ---- Physics: as the Dry Creek setup (Rudisill's WRF runs used Thompson, MYJ and CAM radiation) ----
+erf.moisture_model     = "Morrison"
+erf.land_surface_model = "NOAHMP"         # namelist.erf: phase from microphysics (PCP_PARTITION_OPTION 4)
+erf.pbl_type = YSU YSU
+erf.les_type = None None
+erf.use_coriolis      = true
+erf.variable_coriolis = true
+erf.radiation_model        = "RRTMGP"
+erf.rad_freq_in_steps      = 40           # level-0 steps: every 10 min
+erf.rad_do_subcol_sampling = true
+erf.rad_t_sfc              = 273.0        # required with RRTMGP (aborts if missing)
+erf.co2vmr                 = 0.000418     # SAIL period: Mauna Loa annual means were about 416 ppm (2021) to 421 ppm (2023)
+erf.o3vmr                  = 3.0e-8
+erf.n2ovmr                 = 3.2e-7
+erf.covmr                  = 1.5e-7
+erf.ch4vmr                 = 1.8e-6
+erf.o2vmr                  = 0.209
+erf.n2vmr                  = 0.7906
+erf.rrtmgp_file_path       = .
+erf.rrtmgp_coeffs_sw       = rrtmgp-data-sw-g224-2018-12-04.nc
+erf.rrtmgp_coeffs_lw       = rrtmgp-data-lw-g256-2018-12-04.nc
+erf.rrtmgp_cloud_optics_sw = rrtmgp-cloud-optics-coeffs-sw.nc
+erf.rrtmgp_cloud_optics_lw = rrtmgp-cloud-optics-coeffs-lw.nc
+erf.rayleigh_damping_type = FastImplicit
+erf.rayleigh_damp_W   = true
+erf.rayleigh_zdamp    = 5000.0
+erf.rayleigh_dampcoef = 0.2
+
+# ---- Output -------------------------------------------------------------------------------
+amr.v = 1
+erf.v = 1
+erf.plot_file_1 = plt
+erf.plot_per_1  = 3600.                   # hourly, all levels
+erf.plot_vars_1 = density x_velocity y_velocity z_velocity theta temp pres qv qc qi qrain qsnow qgraup rain_accum snow_accum graup_accum z_phys
+                                          # Morrison: rain_accum is TOTAL precipitation (mm)
+erf.check_file = chk
+erf.check_per  = 21600.                   # restart files every 6 h
