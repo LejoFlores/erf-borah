@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch HRRR GRIB2 for WPS (ungrib with Vtable.raphrrr) from the AWS archive.
+"""Fetch HRRR GRIB2 for WPS (ungrib with the Vtable that setup/hrrr_vtable.py writes) from the AWS archive.
 
 Same source and lead as the SCHNAPS forcing (setup/hrrr_forcing.py in schnaps-borah): each valid hour
 comes from the forecast of length --lead (default 6 h) started --lead hours earlier, falling back to a
@@ -7,6 +7,7 @@ longer lead when a file is missing. Only the GRIB records ungrib needs are downl
 ranges from the .idx files), so each hour is one small GRIB2 file:
   native (hybrid) levels from wrfnat: HGT PRES TMP SPFH UGRD VGRD + CLMR CICE RWMR SNMR GRLE
   surface fields from wrfnat; soil temperature and moisture from wrfprs (wrfnat has none in 2015).
+  Sea-level pressure is PRMSL in the 2015 files and MSLMA in the 2021-23 files; whichever is there is fetched.
 Optionally crops each file with wgrib2 -small_grib to --bbox to save space.
 
   python hrrr_wps.py --start 2015-12-18T00 --end 2015-12-23T00 --out $ERF_CASE/hrrr \
@@ -17,7 +18,7 @@ import argparse, datetime as dt, os, re, shutil, subprocess, sys, urllib.request
 BASE = "https://noaa-hrrr-bdp-pds.s3.amazonaws.com"
 NAT = [r":(HGT|PRES|TMP|SPFH|UGRD|VGRD|CLMR|CICE|CIMIXR|RWMR|SNMR|GRLE):\d+ hybrid level:",
        r":(TMP|SPFH):2 m above ground:", r":(UGRD|VGRD):10 m above ground:",
-       r":(PRES|HGT|TMP|SNOD|LAND|ICEC):surface:", r":PRMSL:mean sea level:",
+       r":(PRES|HGT|TMP|SNOD|LAND|ICEC):surface:", r":(PRMSL|MSLMA):mean sea level:",
        r":WEASD:surface:\d+ hour fcst:"]
 PRS = [r":(TSOIL|SOILW):[\d.]+-[\d.]+ m below ground:", r":CNWAT:surface:"]
 

@@ -1,0 +1,45 @@
+! WPS for ERF (and WRF) over the East River, Colorado, around the ARM SAIL sites at Gothic.
+! The grid is Will Rudisill's East River WRF grid: every &geogrid entry except geog_data_res and the paths is
+! copied from user_config/namelists/namelist.wps.COLORADO in github.com/bsu-wrudisill/WRF-Run (master, 380ee33).
+!   d01  3 km, 229 x 235 cells (687 x 705 km), 35.52-41.86 N, 110.59-102.67 W
+!   d02  1 km, 348 x 390 cells, 36.81-40.32 N, 109.10-105.09 W; starts at d01 cell (44, 47)
+! Mercator, true at 38.761 N: the grid's x and y run due east and north, and the true spacing is dx * cos(lat) /
+! cos(38.761), i.e. 3.13 km at d01's south edge and 2.87 km at its north edge. setup/eastriver/domain_check.py
+! prints these numbers and checks geogrid's output against them.
+! Different from that file: hourly HRRR forcing (his: 3-hourly CFSR/CFSv2 with fg_name SFLUX, PLEVS), and
+! geog_data_res 'default' (his 'modis_lakes+modis_fpar+30s' names WPS 3 data sets).
+! __START__, __END__, __GEOG__ and __GEOGRES*__ are filled in by run/wps_real.slurm (ERF_SETUP=setup/eastriver).
+&share
+ wrf_core = 'ARW',
+ max_dom = 2,
+ start_date = '__START__', '__START__',
+ end_date   = '__END__',   '__START__',
+ interval_seconds = 3600,
+ io_form_geogrid = 2,
+/
+&geogrid
+ parent_id         =   1,   1,
+ parent_grid_ratio =   1,   3,
+ i_parent_start    =   1,  44,
+ j_parent_start    =   1,  47,
+ e_we              = 230, 349,
+ e_sn              = 236, 391,
+ geog_data_res     = '__GEOGRES1__', '__GEOGRES2__',
+ dx = 3000,
+ dy = 3000,
+ map_proj  = 'mercator',
+ ref_lat   =  38.761,
+ ref_lon   = -106.63,
+ truelat1  =  38.761,
+ truelat2  =  38.761,
+ stand_lon = -106.63,
+ geog_data_path = '__GEOG__',
+/
+&ungrib
+ out_format = 'WPS',
+ prefix = 'HRRR',
+/
+&metgrid
+ fg_name = 'HRRR',
+ io_form_metgrid = 2,
+/

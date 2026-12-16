@@ -2,6 +2,8 @@
 
 These scripts build ERF (github.com/erf-model/ERF) on Borah and run it on the same storm, forcing and grids as the SCHNAPS 50 m case (schnaps-borah `setup/drycreek/drycreek_50m_setup.yml`).
 
+A second setup covers the East River in Colorado, around the ARM SAIL sites at Gothic, on the grid of Will Rudisill's WRF simulations (3 km with a 1 km nest). It uses the same scripts with `ERF_SETUP=setup/eastriver`; see [setup/eastriver/README.md](setup/eastriver/README.md). It has not run on Borah yet.
+
 The chain is:
 
 1. HRRR from AWS
@@ -42,13 +44,15 @@ The defaults cover the wettest 12 h, the same window as the SCHNAPS d01 smoke te
 | `build/env_gcc12.sh`, `build/env_gpu.sh` | Module environment (GCC 12.1, OpenMPI 4.1.3, parallel netcdf-c 4.10, HDF5 1.14.6, CMake 3.25). The GPU build adds CUDA 12.4 from SCHNAPS's NVHPC 24.5 install |
 | `build/fetch_sources.sh` | Login node: clones sources |
 | `build/compile.sh`, `build/build_{cpu,gpu}.slurm` | Compute node: builds netcdf-fortran and then ERF (MPI, NetCDF, Noah-MP, RRTMGP). Copies the Noah-MP table and RRTMGP data to `$ERF_ROOT/data` and writes `build-info-*.txt` |
-| `setup/hrrr_wps.py` | Fetches only the HRRR GRIB records that WPS's `Vtable.raphrrr` uses (byte ranges). Native levels and surface fields come from wrfnat; soil fields come from wrfprs, because 2015 wrfnat has none |
+| `setup/hrrr_wps.py` | Fetches only the HRRR GRIB records that ungrib reads (byte ranges). Native levels and surface fields come from wrfnat; soil fields come from wrfprs, because 2015 wrfnat has none. Sea-level pressure is taken under either of its names (PRMSL in 2015, MSLMA in 2021-23) |
+| `setup/Vtable.hrrr`, `setup/hrrr_vtable.py` | The ungrib Vtable for the 2015 files, and the script that rewrites its sea-level pressure, cloud ice and canopy water lines to the GRIB codes found in a case's HRRR files. `wps_real.slurm` runs it; for 2015 files the result is `Vtable.hrrr` unchanged |
 | `setup/namelist.wps`, `setup/namelist.input` | WPS and real.exe templates for the three nests |
 | `setup/wrfbdy_hydrometeors.py` | Fills QCLOUD/QRAIN/QICE/QSNOW/QGRAUP in `wrfbdy_d01`, which `real.exe` leaves zero |
 | `setup/schnaps_topo_to_wps.py` | Converts the SCHNAPS terrain into a WPS static dataset |
 | `setup/inputs_drycreek`, `setup/namelist.erf` | ERF inputs and Noah-MP options |
-| `run/wps_real.slurm` | Runs geogrid, ungrib, metgrid and real.exe. Uses Borah's Intel `wps/4.6.0` and `wrf/4.7.1` modules unless you set `WPS_DIR` and `WRF_DIR` to your own install |
-| `run/erf_gpu.slurm` | Runs ERF on one L40S. `ERF_RESTART=chkNNNNN` restarts from a checkpoint |
+| `setup/eastriver/` | The East River setup: its own `namelist.wps`, `namelist.input`, `inputs_eastriver`, `namelist.erf`, a grid check script and a README |
+| `run/wps_real.slurm` | Runs geogrid, ungrib, metgrid and real.exe. Uses Borah's Intel `wps/4.6.0` and `wrf/4.7.1` modules unless you set `WPS_DIR` and `WRF_DIR` to your own install. `ERF_SETUP` names the folder with the namelists (default `setup`); `ERF_PYTHON` must have netCDF4 and numpy, and the job now checks that before WPS starts |
+| `run/erf_gpu.slurm` | Runs ERF on one L40S. `ERF_RESTART=chkNNNNN` restarts from a checkpoint. `ERF_SETUP` names the folder with the inputs file and `namelist.erf` |
 | `analysis/erf_precip.py` | After a run: surface precipitation (rain/snow/graupel accumulations, lowest-cell height) from every plotfile and level into one small NetCDF, plus the WPS grids' lat/lon. Needs only numpy and netCDF4: `python analysis/erf_precip.py $ERF_CASE/erf erf_precip.nc` |
 
 ## Grids
@@ -92,7 +96,13 @@ Land cover still comes from WPS's MODIS classes. SCHNAPS uses ESA WorldCover, so
 
 ## What was checked in the cloud (2026-10-20)
 
-- **HRRR records.** I downloaded and decoded one hour (2015-12-18 18Z, 6 h lead). Every field `Vtable.raphrrr` needs is present, with matching GRIB2 codes. That covers the 50 native levels of height, pressure, temperature, humidity, winds and qc/qr/qi/qs/qg, plus the surface fields and the 9 soil levels. Mean sea-level pressure is the exception: HRRR names it PRMSL rather than MSLMA, which real.exe doesn't need because surface pressure is present.
+- **HRRR records.** I downloaded and decoded one hour (2015-12-18 18Z, 6 h lead). Every field `Vtable.raphrrr` needs is present, with matching GRIB2 codes. That covers the 50 native levels of height, pressure, temperature, humidity, winds and qc/qr/qi/qs/qg, plus the surface fields and the 9 soil levels. Mean sea-level pressure is the exception: HRRR names it PRMSL rather than MSLMA, which real.exe doesn't need because surface pressure is present. (Later runs showed that real.exe does need it; see the comment in `run/wps_real.slurm`. `setup/Vtable.hrrr` reads PRMSL.)
 - **Terrain converter.** It ran on the SCHNAPS domain files.
 - **ERF CPU build.** It builds with MPI + NetCDF + Noah-MP + RRTMGP: 16 min on 4 cores, using the same CMake options as `compile.sh`. A 20-step smoke test with Morrison + RRTMGP on the idealized ridge ran on 4 MPI ranks in 27 s. RRTMGP needs `erf.rad_t_sfc` and the gas mixing ratios, which are now in `inputs_drycreek`. ERF also aborts if a key appears twice in the inputs. ERF's NetCDF I/O needs the parallel netcdf-c, and Noah-MP needs netcdf-fortran. Both are handled in `compile.sh`.
 - **Not yet run.** Nothing has run on Borah yet: WPS, real.exe, the GPU build and the ERF run itself.
+
+## What was checked in the cloud (2026-12-16)
+
+- **HRRR for other years.** The 2021-23 HRRR files name sea-level pressure MSLMA and cloud ice CIMIXR, with GRIB codes that `setup/Vtable.hrrr` does not list, so ungrib dropped both on a January 2023 hour. `hrrr_wps.py` and `wps_real.slurm` now handle both eras (see `setup/hrrr_vtable.py`). WPS 4.6.0's ungrib, built in the container, ran on real hours of December 2015 and January 2023: both now keep sea-level pressure and cloud ice, and for 2015 the Vtable is byte-identical to the one used before.
+- **Job scripts.** With `ERF_SETUP` unset they write the same namelists and ERF inputs as before. This was run with the real ungrib and with stand-ins for geogrid, metgrid, real.exe and ERF.
+- **East River.** See [setup/eastriver/README.md](setup/eastriver/README.md). geogrid, metgrid, real.exe and ERF have not run on that grid.
