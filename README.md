@@ -23,15 +23,17 @@ bash build/fetch_sources.sh
 sbatch build/build_cpu.slurm
 sbatch build/build_gpu.slurm
 # 3. HRRR for WPS (login node). The same 6 h forecasts as the SCHNAPS forcing.
-#    Each hour is ~420 MB uncropped; with wgrib2 on PATH, --bbox crops it to a few MB.
+#    Each hour is ~420 MB uncropped; with wgrib2 on PATH (module load wgrib2/3.1.3/gcc/12.1.0), --bbox crops it to a few MB.
+#    Borah's login node has python3 but no python unless a conda environment is active.
 export ERF_CASE=/bsuscratch/$USER/erf/cases/drycreek_dec2015
-python setup/hrrr_wps.py --start 2015-12-18T18 --end 2015-12-19T06 --out $ERF_CASE/hrrr --bbox 42.7 -117.6 44.7 -114.8
+python3 setup/hrrr_wps.py --start 2015-12-18T18 --end 2015-12-19T06 --out $ERF_CASE/hrrr --bbox 42.7 -117.6 44.7 -114.8
 # 4. Optional but recommended: SCHNAPS's 30 m terrain for the 250 m and 50 m levels (see below).
 #    Needs numpy, netCDF4 and pyproj, e.g. the schnaps-forcing conda env (hrrr_wps.py needs only Python 3)
-# 5. WPS + real.exe
-ERF_GEOG_DIR=/path/to/WPS_GEOG ERF_START=2015-12-18_18 ERF_END=2015-12-19_06 sbatch --export=ALL run/wps_real.slurm
-# 6. ERF on one L40S
-ERF_START="2015-12-18 18:00:00" ERF_END="2015-12-19 06:00:00" sbatch --export=ALL run/erf_gpu.slurm
+# 5. WPS + real.exe. It stops in its first seconds if ERF_GEOG_DIR or an HRRR hour is missing.
+#    ERF_PYTHON is a python with netCDF4 and numpy; ERF_WRF_ENV=/path/env.sh uses your own WRF/WPS build.
+WPS=$(ERF_GEOG_DIR=/path/to/WPS_GEOG ERF_START=2015-12-18_18 ERF_END=2015-12-19_06 sbatch --parsable --export=ALL run/wps_real.slurm)
+# 6. ERF on one L40S, started only if job 5 succeeds (it needs the files that job writes)
+ERF_START="2015-12-18 18:00:00" ERF_END="2015-12-19 06:00:00" sbatch --dependency=afterok:$WPS --kill-on-invalid-dep=yes --export=ALL run/erf_gpu.slurm
 ```
 
 The defaults cover the wettest 12 h, the same window as the SCHNAPS d01 smoke test. For the full storm, use `--start 2015-12-18T00 --end 2015-12-23T00` and the matching ERF_START/ERF_END values.
