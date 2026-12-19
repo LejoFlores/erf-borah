@@ -86,6 +86,7 @@ Three things that are easy to trip over on Borah:
 | `namelist.input` | real.exe template for the two domains |
 | `inputs_eastriver` | ERF inputs: `inputs_drycreek_250m` with this grid, a 3:1 nest whose edge is filled from the parent as departures from the reference state, a 6 s step, ERF's checks for invalid values switched on, and CO2 for 2021-23 |
 | `namelist.erf` | Noah-MP options, with `wrfinput_d01` and `wrfinput_d02` |
+| `inputs_eastriver_dec18` | The same inputs for the December ERF build (`ERF_BUILD=dec18`, see `build/README.md`): the nest edge set with that build's `erf.perturbational_interpolation`, no hydrometeor boundary setting, and `erf.bdy_moist_nudge_type = 1`. Every other line is the same as in `inputs_eastriver`; keep them in step |
 | `hrrr_bbox` | The latitude-longitude box HRRR is cropped to for this grid (read by `run/hrrr_fetch.slurm`) |
 | `domain_check.py` | Prints the grid and where the SAIL sites fall, checks that the namelists and the ERF inputs describe the same grid and that the box in `hrrr_bbox` holds d01, and with `--geo-em` compares geogrid's output with it |
 

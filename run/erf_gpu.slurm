@@ -23,10 +23,14 @@
 # Dates in the WPS job's form (YYYY-MM-DD_HH) are read as well, so one pair of exports serves all the jobs.
 # CPU instead: ERF_EXE=$ERF_ROOT/install-cpu/... sbatch -p bsudfq --gres=none --exclusive -n 48 ... (same script)
 # Restart: ERF_RESTART=chk00123 (a checkpoint directory in $ERF_CASE/erf) sbatch --export=ALL run/erf_gpu.slurm
+# Current ERF (ERF_BUILD=dec18, built beside the October one; build/versions.sh): ERF_BUILD=dec18 ... sbatch ...
+#   It runs in $ERF_CASE/erf-dec18 on the same wrfinput and wrfbdy files (linked from $ERF_CASE/erf), so the two
+#   builds' output stays apart, and it reads inputs_<setup>_dec18 from the setup folder unless ERF_INPUTS is given.
 set -euo pipefail
 # Variables are ERF_-prefixed so other models' jobs (SCHNAPS, WRF, ParFlow use CASE, START, ...) can't leak in.
 for p in CASE:ERF_CASE SETUP:ERF_SETUP INPUTS:ERF_INPUTS START:ERF_START END:ERF_END EXE:ERF_EXE RESTART:ERF_RESTART; do o=${p%%:*} n=${p#*:}
   [ -n "${!o:-}" ] && [ -z "${!n:-}" ] && echo "note: $o is set but ignored here; this script reads $n"; done
+ERF_INPUTS_GIVEN=${ERF_INPUTS:+1}              # an inputs file named by the user is used as it is, whatever ERF_BUILD
 REPO=$SLURM_SUBMIT_DIR
 source $REPO/build/env_gpu.sh
 : ${ERF_CASE:?set ERF_CASE}
@@ -36,33 +40,47 @@ if [ "$ERF_SETUP" = setup ]; then
   ERF_INPUTS=${ERF_INPUTS:-inputs_drycreek}; ERF_START=${ERF_START:-2015-12-18 18:00:00}; ERF_END=${ERF_END:-2015-12-19 06:00:00}
 fi
 ERF_INPUTS=${ERF_INPUTS:-inputs_$(basename $SETUP_DIR)}
+# Another ERF build reads its own inputs file: keys were removed or renamed between the two, and ERF does not stop on
+# a key it no longer reads (inputs_eastriver_dec18 lists the differences at its top)
+if [ -n "${ERF_BUILD:-}" ] && [ -z "${ERF_INPUTS_GIVEN:-}" ]; then
+  [ -f $SETUP_DIR/${ERF_INPUTS}_$ERF_BUILD ] || { echo "ERF_BUILD=$ERF_BUILD: no ${ERF_INPUTS}_$ERF_BUILD in $SETUP_DIR. Inputs written for the October ERF can name keys this build ignores; write that file (see setup/eastriver/inputs_eastriver_dec18), or set ERF_INPUTS to the file to use" >&2; exit 1; }
+  ERF_INPUTS=${ERF_INPUTS}_$ERF_BUILD
+fi
 [ -f $SETUP_DIR/$ERF_INPUTS ] && [ -f $SETUP_DIR/namelist.erf ] || { echo "ERF_SETUP: no $ERF_INPUTS and namelist.erf in $SETUP_DIR" >&2; exit 1; }
 : ${ERF_START:?set ERF_START ("YYYY-MM-DD HH:00:00"); only the Dry Creek setup has default dates}
 : ${ERF_END:?set ERF_END ("YYYY-MM-DD HH:00:00")}
 case "$ERF_START" in ????-??-??_??) ERF_START="${ERF_START:0:10} ${ERF_START:11:2}:00:00";; esac
 case "$ERF_END" in ????-??-??_??) ERF_END="${ERF_END:0:10} ${ERF_END:11:2}:00:00";; esac
 G=gpu; [ "${ERF_GPU:-l40s}" != l40s ] && G=gpu-$ERF_GPU
+G=$G$ERF_SUFFIX                                 # install-gpu, or install-gpu-dec18 with ERF_BUILD=dec18
 ERF_EXE=${ERF_EXE:-$(find $ERF_ROOT/install-$G $ERF_ROOT/build-$G -name 'erf_exec' -type f 2>/dev/null | head -1)}
-[ -n "$ERF_EXE" ] || { echo "no erf_exec in $ERF_ROOT/install-$G: build it with ERF_GPU=${ERF_GPU:-l40s} build/build_gpu.slurm"; exit 1; }
+[ -n "$ERF_EXE" ] || { echo "no erf_exec in $ERF_ROOT/install-$G: build it with ${ERF_BUILD:+ERF_BUILD=$ERF_BUILD }ERF_GPU=${ERF_GPU:-l40s} build/build_gpu.slurm"; exit 1; }
 # The initial and boundary files named in the inputs file come from run/wps_real.slurm
 for f in $(sed -n 's/^erf\.nc_\(init_file_[0-9]*\|bdy_file\) *= *"\(.*\)".*/\2/p' $SETUP_DIR/$ERF_INPUTS); do
   [ -f $ERF_CASE/erf/$f ] || { echo "no $f in $ERF_CASE/erf: run/wps_real.slurm writes it. Has that job finished? Its log is erf-wps-real-<job id>.log; sbatch --dependency=afterok:<job id> makes this job wait for it." >&2; exit 1; }
 done
-cd $ERF_CASE/erf
+RUN=$ERF_CASE/erf$ERF_SUFFIX                    # erf, or erf-dec18: each build writes its output in its own folder
+if [ "$RUN" != $ERF_CASE/erf ]; then
+  mkdir -p $RUN
+  for f in $(sed -n 's/^erf\.nc_\(init_file_[0-9]*\|bdy_file\) *= *"\(.*\)".*/\2/p' $SETUP_DIR/$ERF_INPUTS); do
+    ln -sfn ../erf/$f $RUN/$f                    # the same real.exe output as the October build
+  done
+fi
+cd $RUN
 sed -e "s|__START__|$ERF_START|" -e "s|__END__|$ERF_END|" $SETUP_DIR/$ERF_INPUTS > inputs
 [ -n "${ERF_RESTART:-}" ] && echo "erf.restart = $ERF_RESTART" >> inputs
 cp $SETUP_DIR/namelist.erf .
-cp $ERF_ROOT/data/NoahmpTable.TBL $ERF_ROOT/data/rrtmgp-*.nc .
+cp $ERF_ROOT/data$ERF_SUFFIX/NoahmpTable.TBL $ERF_ROOT/data$ERF_SUFFIX/rrtmgp-*.nc .
 ulimit -s unlimited          # Noah-MP's Fortran driver, as for CLM in ParFlow
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv || echo "nvidia-smi not permitted here; carrying on"   # informational only
 echo "exe: $ERF_EXE"
-echo "inputs: $SETUP_DIR/$ERF_INPUTS  $ERF_START to $ERF_END"
+echo "inputs: $SETUP_DIR/$ERF_INPUTS  $ERF_START to $ERF_END  (run folder $RUN)"
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}  $(ls /dev/nvidia[0-9]* 2>/dev/null | tr '\n' ' ')"
 # mpirun, not srun: an srun step on Borah doesn't see the job's GPU (CUDA error 100, "no CUDA-capable
 # device"), and Borah's OpenMPI has no Slurm PMI anyway. The SCHNAPS GPU jobs launch the same way.
 rc=0
 mpirun -np ${SLURM_NTASKS:-1} --bind-to none $ERF_EXE inputs amrex.the_arena_init_size=0 > erf-$SLURM_JOB_ID.out 2>&1 || rc=$?
 grep -E "STEP|Writing" erf-$SLURM_JOB_ID.out | tail -20 || true
-echo "erf_exec exit code $rc; last lines of $ERF_CASE/erf/erf-$SLURM_JOB_ID.out:"
+echo "erf_exec exit code $rc; last lines of $RUN/erf-$SLURM_JOB_ID.out:"
 tail -25 erf-$SLURM_JOB_ID.out
 exit $rc

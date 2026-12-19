@@ -44,9 +44,10 @@ The defaults cover the wettest 12 h, the same window as the SCHNAPS d01 smoke te
 
 | File | What it does |
 | --- | --- |
-| `build/versions.sh` | Pinned versions: ERF commit 5fa15bd (2026-10-08), netcdf-fortran 4.6.1, CUDA arch 8.9 (L40S) |
+| `build/versions.sh` | Pinned versions: ERF commit 5fa15bd (2026-10-08), or 163ddec (2026-12-18) with `ERF_BUILD=dec18`; netcdf-fortran 4.6.1, CUDA arch 8.9 (L40S) |
+| `build/README.md` | The second ERF build (current development) beside the October one: folders, steps, what changed upstream, what was tested |
 | `build/env_gcc12.sh`, `build/env_gpu.sh` | Module environment (GCC 12.1, OpenMPI 4.1.3, parallel netcdf-c 4.10, HDF5 1.14.6, CMake 3.25). The GPU build adds CUDA 12.4 from SCHNAPS's NVHPC 24.5 install |
-| `build/fetch_sources.sh` | Login node: clones sources |
+| `build/fetch_sources.sh` | Clones sources (network only; login node, or a `short` job if compute nodes reach github.com) |
 | `build/compile.sh`, `build/build_{cpu,gpu}.slurm` | Compute node: builds netcdf-fortran and then ERF (MPI, NetCDF, Noah-MP, RRTMGP). Copies the Noah-MP table and RRTMGP data to `$ERF_ROOT/data` and writes `build-info-*.txt` |
 | `run/hrrr_fetch.slurm`, `setup/hrrr_bbox` | Job on the `short` partition that runs `setup/hrrr_wps.py` for the case's dates and crops each hour with wgrib2 to the box in the setup folder's `hrrr_bbox`. Hours already fetched are skipped, so a job that was cut short can be submitted again |
 | `setup/hrrr_wps.py` | Fetches only the HRRR GRIB records that ungrib reads (byte ranges, neighbouring records in one request; `--workers` hours at once, `--resume` to carry on). Native levels and surface fields come from wrfnat; soil fields come from wrfprs, because 2015 wrfnat has none. Sea-level pressure is taken under either of its names (PRMSL in 2015, MSLMA in 2021-23), and so are cloud ice (CICE, CIMIXR) and cloud water (CLMR in most hours, CLWMR in others). An hour whose index lacks a field the chain needs stops the fetch |
