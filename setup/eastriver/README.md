@@ -127,13 +127,13 @@ Checked in a cloud container, with real files:
 Not checked:
 
 - **ERF has not run on this grid.** Untested, then: ERF with a 3:1 nest and these map factors, whether 15 s and 5 s are stable, and GPU memory. (geogrid, metgrid and real.exe had not run either on 2026-12-16; they have since, see below.)
-- **`run/hrrr_fetch.slurm` has not run on Borah.** Untested there: loading the wgrib2 module inside a job, wgrib2 3.1.3 (the tests used 3.8.0), and this script's downloads from a compute node. An earlier job of another model did download HRRR from AWS on a `short` node.
 - **The papers that used this grid.** The publisher pages could not be opened from the container, so the grid is matched to the namelist in Rudisill's repository and no paper is cited here for it.
 
 Not here yet: a `namelist.input` and job for running WRF itself on this grid, a finer ERF level around Gothic, and a SCHNAPS setup for the same area.
 
 ## First run on Borah (2026-12-19)
 
+- **The fetch job ran on Borah**, on a `short` compute node in 5 minutes: the wgrib2 3.1.3 module loads inside the job and downloads from a compute node work. Six hours cropped on Borah with that wgrib2 are byte-identical to the cloud's (3.8.0).
 - **geogrid, ungrib, metgrid and real.exe ran on this grid**, for a 12-hour window in January 2023, with `geog_data_res = 'default'` against Borah's WPS_GEOG, HRRR cropped to `hrrr_bbox`, and WRF 4.3.3's real.exe.
 - **`domain_check.py --geo-em` passes on that geogrid output.** The corners of both domains match the intended ones to 0.00001 degrees, and the map factors run from 0.9582 to 1.0468 on d01 and from 0.9739 to 1.0227 on d02, as computed. Terrain spans 1060 to 4022 m on d01 and 1329 to 4140 m on d02. At the sites the 1 km terrain is 75 to 81 m above the site elevation (M1 2961 m for 2886 m, S2 3217 m for 3137 m, S3 2938 m for 2857 m); on the 3 km grid M1's cell is at 3121 m.
 - **The job then stopped in the boundary fill**, which had not run on real `real.exe` output before. The cause, the fix and what was checked are in the top-level README. ERF has still not run on this grid.
