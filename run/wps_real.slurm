@@ -123,6 +123,8 @@ else
     # Vtable to match; for the 2015 files that is setup/Vtable.hrrr unchanged. It stops the job if a file has no
     # sea-level pressure: without it, real.exe interpolates hydrometeors with an unset order (WRF 4.3.3 stops
     # with "pal, linear is about as low as we go"; Borah's 4.7.1 likely segfaulted for the same reason).
+    # It also stops if a file lacks cloud water, rain, snow or graupel: the HRRR index names cloud water CLMR in
+    # most hours and CLWMR in others, and a fetch that knew only CLMR wrote the CLWMR hours without it.
     rm -f Vtable                         # earlier runs left a link into the repository here; never write through it
     $PY $REPO/setup/hrrr_vtable.py $REPO/setup/Vtable.hrrr $ERF_CASE/hrrr/hrrr.*.grib2 > Vtable
     $UNGRIB

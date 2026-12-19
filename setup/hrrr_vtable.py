@@ -19,7 +19,8 @@ This script lists the codes in the GRIB2 files given (it reads only the section 
 full CONUS files), and prints the template with the PMSL, QI and CANWAT lines set to whichever variant
 the files hold. Every other line is copied unchanged. With the 2015 files the output is the template itself.
 One Vtable serves one ungrib run, so the script stops if the files disagree (a case that spans a change of
-HRRR version) or if one has no sea-level pressure. Standard library only; runs on Python 3.6.
+HRRR version), if one has no sea-level pressure, or if one lacks cloud water, rain, snow or graupel on the
+hybrid levels (a file fetched incompletely). Standard library only; runs on Python 3.6.
 """
 import struct
 import sys
@@ -32,6 +33,12 @@ VARIANTS = {
 }
 REQUIRED = {"PMSL": "real.exe needs sea-level pressure; fetch the HRRR again with setup/hrrr_wps.py, "
                     "which takes PRMSL or MSLMA (before that change it took PRMSL only, which the 2021-23 files lack)"}
+# Hydrometeors on hybrid levels, whose codes have not changed: Vtable name: (codes, what it is). Every HRRR
+# native-level file holds them, so a file without one was fetched incompletely. The fetch picks records by
+# their name in the index, and the index calls cloud water CLMR in most hours and CLWMR in others: before
+# setup/hrrr_wps.py took both names it wrote the CLWMR hours without cloud water.
+EVERY_FILE = {"QC": ((0, 1, 22, 105), "cloud water"), "QR": ((0, 1, 24, 105), "rain"),
+              "QS": ((0, 1, 25, 105), "snow"), "QG": ((0, 1, 32, 105), "graupel")}
 
 
 def grib2_codes(path):
@@ -60,8 +67,15 @@ def grib2_codes(path):
 
 
 def choose(path):
-    """Vtable name -> (codes, record name) for the variant this file holds, or None if it holds neither."""
+    """Vtable name -> (codes, record name) for the variant this file holds, or None if it holds neither.
+    Stops if the file lacks a hydrometeor that every HRRR file has."""
     have = grib2_codes(path)
+    gone = ["%s (%s, GRIB2 codes %s)" % (what, name, " ".join(map(str, code)))
+            for name, (code, what) in sorted(EVERY_FILE.items()) if code not in have]
+    if gone:
+        raise SystemExit("%s holds no %s on hybrid levels, so it was fetched incompletely. Delete that file and "
+                         "run run/hrrr_fetch.slurm again: it fetches only the hours that have no file."
+                         % (path, " and no ".join(gone)))
     return {name: next(((code, label) for code, label in variants if code in have), None)
             for name, variants in VARIANTS.items()}
 

@@ -105,6 +105,23 @@ With the fixed `setup/Vtable.hrrr`, a 2023 hour lost all three. real.exe needs s
 
 HRRR fetched for a SAIL date before this change has no sea-level pressure in it. Fetch it again; the job stops with that message if you don't.
 
+### Cloud water has two names in the index (added 2026-12-19)
+
+`hrrr_wps.py` picks records by their name in HRRR's `.idx` files, and those files name cloud water CLMR in most hours and CLWMR in others. The GRIB record is the same one (codes 0, 1, 22 on hybrid levels; wgrib2 3.8.0 lists both as CLMR), so only the index text differs. Counted in the index files of the forecasts the script uses (6 h lead, or the next longer lead for the 7 hours of 2015 where the archive has no 6 h forecast):
+
+| Valid hours | Hours | Index says CLWMR |
+| --- | --- | --- |
+| 18 to 23 December 2015 | 121 | 0 |
+| 23 December 2021 to 1 January 2022 | 241 | 14 |
+| 14 to 18 January 2023 | 85 | 0 |
+
+Until this change the script knew only CLMR. In a CLWMR hour it wrote the file without cloud water (531 records instead of 581), and ungrib finished normally on it with no QC field, so nothing later in the chain would have said so. Two changes close this:
+
+- `hrrr_wps.py` takes both names, and before it writes an hour it checks that hour's index for every field it needs. If one is missing it stops, names the field, and lists the names the index does use, so a future renaming is a one-line fix and not a silent gap.
+- `hrrr_vtable.py`, which the WPS job runs on every HRRR file of the case, stops the job if a file has no cloud water, rain, snow or graupel on the hybrid levels. This catches a file left on disk by the earlier script, which `--resume` would keep. Delete that file and run the fetch job again.
+
+The same naming was found and fixed in erftools (pull request 125 of github.com/erf-model/erftools), which is where this was noticed. HRRR fetched before this change for the December 2015 or January 2023 windows above is complete.
+
 ## Things to know
 
 - **Map factors.** On a Mercator grid the true cell size changes with latitude. A d01 cell is 4.4% wider than 3 km at the south edge and 4.5% narrower at the north edge; d02 cells stay within 2.7% of 1 km. ERF reads the map factors from each wrfinput file, so the model accounts for this. Dry Creek's Lambert grid stays within 0.1% of its nominal size, so this would be the first run here where the map factors matter.
@@ -119,6 +136,7 @@ Checked in a cloud container, with real files:
 - **Grid.** `domain_check.py` computes the footprints from `namelist.wps` with its own Mercator formulas. An independent calculation with pyproj gave the same corners, true cell sizes and site cells to every digit shown above. geogrid 4.6.0's source confirms the two conventions used: the reference point is the centre of d01, and corner attributes 13 to 16 of `geo_em` files are the outer corners.
 - **SAIL sites.** The coordinates are the lat, lon and alt variables of ARM files from 2023-01-15 (`gucmetM1.b1`, `gucaosmetS2.a1`, `gucsebsS3.b1`).
 - **HRRR and ungrib.** `hrrr_wps.py` fetched one hour of December 2015 and two hours of January 2023. WPS 4.6.0's ungrib, built with gfortran, ran on them with the Vtable from `hrrr_vtable.py`. The 2023 intermediate files hold sea-level pressure, cloud ice on 50 levels, canopy water and 9 soil levels. With the fixed `setup/Vtable.hrrr` the same 2023 hour had no sea-level pressure, cloud ice or canopy water. For the 2015 hour the written Vtable is byte-identical to `setup/Vtable.hrrr`, and the output holds sea-level pressure and cloud ice as before. The record inventories (`.idx`) of one hour each in December 2021 and February 2022 list the same three names as January 2023.
+- **Cloud-water names (added 2026-12-19).** Two real hours of 23 December 2021 were fetched and cropped, 09 UTC (index name CLMR) and 10 UTC (CLWMR). The script before this change wrote the 10 UTC hour with 531 records, and ungrib 4.6.0 read that file without error into an output with no QC. The script after it writes 581 records for both hours, with cloud water on 50 levels in each (maximum 1.4 and 1.1 g/kg), and `hrrr_vtable.py` stops on the old 10 UTC file with a message that names it. Run over the index files of the three windows in the table above, the new check passes all 447 hours and the record count is 581 (580 in 2015, which has no canopy water) in every hour; with CLWMR taken out of its name list, the check stops on exactly the 14 hours. A January 2023 hour fetched with the new script is byte-identical to the copy the earlier script made. Not run: the fetch job on Borah with this version.
 - **HRRR crop (added 2026-12-19).** One January 2023 hour cropped with `wgrib2 -small_grib` to the box in the steps (wgrib2 3.8.0; Borah's module is 3.1.3): 484 MB became 59 MB on a 333 x 343 grid, ungrib read it with the same Vtable and wrote the same 39 fields and level counts as for the uncropped hour, and its output shrank from 4.8 GB to 0.29 GB. At the M1 site and at two corners of d01, the nearest grid point has the same coordinates in both files, with the same sea-level pressure and 2 m temperature and a surface height within 0.04 m. The margin around d01 was computed from the cropped grid's own Lambert parameters.
 - **Fetch job (added 2026-12-19).** `run/hrrr_fetch.slurm`, run as a script on 4 cores, fetched and cropped 13 hours of January 2023 in 6.5 minutes (0.8 GB). One of the files is byte-identical to a wgrib2 crop of the same hour fetched by the earlier, one-request-per-record version of `hrrr_wps.py`. ungrib 4.6.0 read all 13 hours; the first and last hold the same 39 fields, including sea-level pressure, cloud ice and canopy water. Submitted again, the job skipped all 13; with one file removed it fetched that hour only.
 - **Job scripts.** `run/wps_real.slurm` and `run/erf_gpu.slurm` ran from start to finish for this setup and for the Dry Creek defaults, with the real ungrib and with stand-ins for geogrid, metgrid, real.exe and ERF that only create placeholder files. This tests the scripts' logic (setup folder, number of domains, dates, Vtable, files copied), not the programs. For Dry Creek the ERF inputs written are the same as before the change.
