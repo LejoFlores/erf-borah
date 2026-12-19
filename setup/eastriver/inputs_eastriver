@@ -2,8 +2,8 @@
 # Grids match setup/eastriver/namelist.wps: level 0 = WPS d01 (229 x 235 cells at 3 km), level 1 = WPS d02
 # (348 x 390 cells at 1 km; wrfinput_d02 supplies its terrain, land and initial state). run/erf_gpu.slurm sets the
 # dates (ERF_SETUP=setup/eastriver). Physics and numerics are those of setup/inputs_drycreek_250m; the lines that
-# differ are the grid, the nest box, the time step, the radiation interval and CO2.
-# Not yet run: see setup/eastriver/README.md for what was checked and what was not.
+# differ are the grid, the nest box and how its edge is filled, the time step, the radiation interval and CO2.
+# Run so far only in short tests: see setup/eastriver/README.md for what was checked and what was not.
 # ERF aborts on a key given twice: change values here or on the command line, not both.
 start_datetime = "__START__"
 stop_datetime  = "__END__"
@@ -33,6 +33,11 @@ erf.d02.in_box_lo = 129000. 138000. 0.      # d02 starts at d01 cell (44, 47): 4
 erf.d02.in_box_hi = 477000. 528000. 20000.  # + 348 x 390 km (116 x 130 d01 cells)
 erf.d02.max_level = 1
 erf.coupling_type = "OneWay"
+erf.interpolation_type = Perturbational     # at the nest edge, take density and potential temperature from the parent
+                                            # as departures from the reference state at each level's own heights. The
+                                            # nest keeps its own terrain, so on its edge rows its cells sit up to 270 m
+                                            # above or below the parent's. With the default (FullState) the nested run
+                                            # stopped within four minutes (setup/eastriver/README.md, Second ERF run)
 
 # ---- Initial and boundary data (run/wps_real.slurm) -------------------------------------
 erf.init_type      = "WRFInput"
@@ -87,7 +92,7 @@ erf.les_type = None None
 erf.use_coriolis      = true
 erf.variable_coriolis = true
 erf.radiation_model        = "RRTMGP"
-erf.rad_freq_in_steps      = 100          # level-0 steps: every 10 min
+erf.rad_freq_in_steps      = 100          # counted in each level's own steps: every 10 min at 3 km, every 200 s at 1 km
 erf.rad_do_subcol_sampling = true
 erf.rad_t_sfc              = 273.0        # required with RRTMGP (aborts if missing)
 erf.co2vmr                 = 0.000418     # SAIL period: Mauna Loa annual means were about 416 ppm (2021) to 421 ppm (2023)
