@@ -33,6 +33,11 @@ mkdir -p $ERF_DEPS
 
 # The L40S build keeps the original build-gpu/install-gpu names; other GPUs get a suffix
 [ "$TARGET" = gpu ] && [ "${ERF_GPU:-l40s}" != l40s ] && TARGET=gpu-$ERF_GPU
+# ERF_BUILD=dec18 (build/versions.sh) builds from src/ERF-dec18 into build-<target>-dec18 and install-<target>-dec18
+SRC=$ERF_SRC/ERF$ERF_SUFFIX
+[ -f $SRC/CMakeLists.txt ] || { echo "no ERF source in $SRC: run ${ERF_BUILD:+ERF_BUILD=$ERF_BUILD }build/fetch_sources.sh first" >&2; exit 1; }
+[ "$(cd $SRC && git rev-parse HEAD)" = "$ERF_COMMIT" ] || { echo "$SRC is not at $ERF_COMMIT (build/versions.sh): run ${ERF_BUILD:+ERF_BUILD=$ERF_BUILD }build/fetch_sources.sh again" >&2; exit 1; }
+TARGET=$TARGET$ERF_SUFFIX
 BUILD=$ERF_ROOT/build-$TARGET
 INSTALL=$ERF_ROOT/install-$TARGET
 GPU_FLAGS=""
@@ -40,7 +45,7 @@ if [[ "$TARGET" = gpu* ]]; then
   GPU_FLAGS="-DERF_ENABLE_CUDA=ON -DAMReX_CUDA_ARCH=$AMREX_CUDA_ARCH -DKokkos_ARCH_${KOKKOS_ARCH}=ON -DCMAKE_CUDA_HOST_COMPILER=$CUDAHOSTCXX"
 fi
 rm -rf $BUILD
-cmake -S $ERF_SRC/ERF -B $BUILD \
+cmake -S $SRC -B $BUILD \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$INSTALL \
   -DCMAKE_C_COMPILER=mpicc -DCMAKE_CXX_COMPILER=mpicxx -DCMAKE_Fortran_COMPILER=mpifort \
   -DERF_ENABLE_MPI=ON -DERF_ENABLE_NETCDF=ON -DERF_ENABLE_HDF5=OFF \
@@ -49,14 +54,14 @@ cmake --build $BUILD -j $NP
 cmake --install $BUILD
 
 # Run-time data every case needs: Noah-MP table, sample namelist, RRTMGP coefficients
-DATA=$ERF_ROOT/data; mkdir -p $DATA
-cp $ERF_SRC/ERF/Submodules/Noah-MP/parameters/NoahmpTable.TBL $DATA/
-cp $ERF_SRC/ERF/Docs/sphinx_doc/namelist.erf $DATA/namelist.erf.sample
-cp $ERF_SRC/ERF/Submodules/RRTMGP/rrtmgp/data/rrtmgp-data-*-2018-12-04.nc $DATA/
-cp $ERF_SRC/ERF/Submodules/RRTMGP/extensions/cloud_optics/rrtmgp-cloud-optics-coeffs-*.nc $DATA/
+DATA=$ERF_ROOT/data$ERF_SUFFIX; mkdir -p $DATA     # data or data-dec18: the Noah-MP table comes with each build's Noah-MP
+cp $SRC/Submodules/Noah-MP/parameters/NoahmpTable.TBL $DATA/
+cp $SRC/Docs/sphinx_doc/namelist.erf $DATA/namelist.erf.sample
+cp $SRC/Submodules/RRTMGP/rrtmgp/data/rrtmgp-data-*-2018-12-04.nc $DATA/
+cp $SRC/Submodules/RRTMGP/extensions/cloud_optics/rrtmgp-cloud-optics-coeffs-*.nc $DATA/
 
 EXE=$(ls $INSTALL/bin/erf_exec 2>/dev/null || find $INSTALL $BUILD -name 'erf_exec' -type f | head -1)
 { echo "date: $(date -Is)  host: $(hostname)  target: $TARGET"
-  echo "ERF: $(cd $ERF_SRC/ERF && git rev-parse HEAD)"
+  echo "ERF: $(cd $SRC && git rev-parse HEAD)"
   echo "exe: $EXE"; module list -t 2>&1 | tr '\n' ' '; echo
   ldd $EXE | grep -iE "netcdf|hdf5|cuda|mpi" ; } | tee $ERF_ROOT/build-info-$TARGET.txt
