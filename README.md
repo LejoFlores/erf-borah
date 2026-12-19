@@ -22,21 +22,23 @@ bash build/fetch_sources.sh
 # 2. Compute node: builds (CPU ~1 h; GPU needs SCHNAPS's NVHPC 24.5 for CUDA 12.4, see env_gpu.sh)
 sbatch build/build_cpu.slurm
 sbatch build/build_gpu.slurm
-# 3. HRRR for WPS (login node). The same 6 h forecasts as the SCHNAPS forcing.
-#    Each hour is ~420 MB uncropped; with wgrib2 on PATH (module load wgrib2/3.1.3/gcc/12.1.0), --bbox crops it to a few MB.
-#    Borah's login node has python3 but no python unless a conda environment is active.
+# 3. Optional but recommended: SCHNAPS's 30 m terrain for the 250 m and 50 m levels (see below).
+#    Needs numpy, netCDF4 and pyproj, e.g. the schnaps-forcing conda env
+# 4. The case. One set of exports serves the three jobs below; each job starts only if the one before it succeeds.
 export ERF_CASE=/bsuscratch/$USER/erf/cases/drycreek_dec2015
-python3 setup/hrrr_wps.py --start 2015-12-18T18 --end 2015-12-19T06 --out $ERF_CASE/hrrr --bbox 42.7 -117.6 44.7 -114.8
-# 4. Optional but recommended: SCHNAPS's 30 m terrain for the 250 m and 50 m levels (see below).
-#    Needs numpy, netCDF4 and pyproj, e.g. the schnaps-forcing conda env (hrrr_wps.py needs only Python 3)
-# 5. WPS + real.exe. It stops in its first seconds if ERF_GEOG_DIR or an HRRR hour is missing.
-#    ERF_PYTHON is a python with netCDF4 and numpy; ERF_WRF_ENV=/path/env.sh uses your own WRF/WPS build.
-WPS=$(ERF_GEOG_DIR=/path/to/WPS_GEOG ERF_START=2015-12-18_18 ERF_END=2015-12-19_06 sbatch --parsable --export=ALL run/wps_real.slurm)
-# 6. ERF on one L40S, started only if job 5 succeeds (it needs the files that job writes)
-ERF_START="2015-12-18 18:00:00" ERF_END="2015-12-19 06:00:00" sbatch --dependency=afterok:$WPS --kill-on-invalid-dep=yes --export=ALL run/erf_gpu.slurm
+export ERF_START=2015-12-18_18 ERF_END=2015-12-19_06
+export ERF_GEOG_DIR=/path/to/WPS_GEOG          # WPS static geography data
+export ERF_PYTHON=/path/to/python              # one with netCDF4 and numpy; ERF_WRF_ENV=/path/env.sh uses your own WRF/WPS build
+# 5. HRRR for WPS, fetched in a job on the short partition (not on the login node). The same 6 h forecasts as the
+#    SCHNAPS forcing, cropped with wgrib2 to the box in setup/hrrr_bbox: a few MB per hour instead of ~420 MB.
+HRRR=$(sbatch --parsable --export=ALL run/hrrr_fetch.slurm)
+# 6. WPS + real.exe. It stops in its first seconds if ERF_GEOG_DIR or an HRRR hour is missing.
+WPS=$(sbatch --parsable --dependency=afterok:$HRRR --kill-on-invalid-dep=yes --export=ALL run/wps_real.slurm)
+# 7. ERF on one L40S (it needs the files job 6 writes)
+sbatch --dependency=afterok:$WPS --kill-on-invalid-dep=yes --export=ALL run/erf_gpu.slurm
 ```
 
-The defaults cover the wettest 12 h, the same window as the SCHNAPS d01 smoke test. For the full storm, use `--start 2015-12-18T00 --end 2015-12-23T00` and the matching ERF_START/ERF_END values.
+The defaults cover the wettest 12 h, the same window as the SCHNAPS d01 smoke test. For the full storm, use `ERF_START=2015-12-18_00 ERF_END=2015-12-23_00`. All three job scripts read dates as `YYYY-MM-DD_HH` or as `"YYYY-MM-DD HH:00:00"`.
 
 ## Files
 
@@ -46,7 +48,8 @@ The defaults cover the wettest 12 h, the same window as the SCHNAPS d01 smoke te
 | `build/env_gcc12.sh`, `build/env_gpu.sh` | Module environment (GCC 12.1, OpenMPI 4.1.3, parallel netcdf-c 4.10, HDF5 1.14.6, CMake 3.25). The GPU build adds CUDA 12.4 from SCHNAPS's NVHPC 24.5 install |
 | `build/fetch_sources.sh` | Login node: clones sources |
 | `build/compile.sh`, `build/build_{cpu,gpu}.slurm` | Compute node: builds netcdf-fortran and then ERF (MPI, NetCDF, Noah-MP, RRTMGP). Copies the Noah-MP table and RRTMGP data to `$ERF_ROOT/data` and writes `build-info-*.txt` |
-| `setup/hrrr_wps.py` | Fetches only the HRRR GRIB records that ungrib reads (byte ranges). Native levels and surface fields come from wrfnat; soil fields come from wrfprs, because 2015 wrfnat has none. Sea-level pressure is taken under either of its names (PRMSL in 2015, MSLMA in 2021-23) |
+| `run/hrrr_fetch.slurm`, `setup/hrrr_bbox` | Job on the `short` partition that runs `setup/hrrr_wps.py` for the case's dates and crops each hour with wgrib2 to the box in the setup folder's `hrrr_bbox`. Hours already fetched are skipped, so a job that was cut short can be submitted again |
+| `setup/hrrr_wps.py` | Fetches only the HRRR GRIB records that ungrib reads (byte ranges, neighbouring records in one request; `--workers` hours at once, `--resume` to carry on). Native levels and surface fields come from wrfnat; soil fields come from wrfprs, because 2015 wrfnat has none. Sea-level pressure is taken under either of its names (PRMSL in 2015, MSLMA in 2021-23) |
 | `setup/Vtable.hrrr`, `setup/hrrr_vtable.py` | The ungrib Vtable for the 2015 files, and the script that rewrites its sea-level pressure, cloud ice and canopy water lines to the GRIB codes found in a case's HRRR files. `wps_real.slurm` runs it; for 2015 files the result is `Vtable.hrrr` unchanged |
 | `setup/namelist.wps`, `setup/namelist.input` | WPS and real.exe templates for the three nests |
 | `setup/wrfbdy_hydrometeors.py` | Fills QCLOUD/QRAIN/QICE/QSNOW/QGRAUP in `wrfbdy_d01`, which `real.exe` leaves zero |
@@ -108,3 +111,9 @@ Land cover still comes from WPS's MODIS classes. SCHNAPS uses ESA WorldCover, so
 - **HRRR for other years.** The 2021-23 HRRR files name sea-level pressure MSLMA and cloud ice CIMIXR, with GRIB codes that `setup/Vtable.hrrr` does not list, so ungrib dropped both on a January 2023 hour. `hrrr_wps.py` and `wps_real.slurm` now handle both eras (see `setup/hrrr_vtable.py`). WPS 4.6.0's ungrib, built in the container, ran on real hours of December 2015 and January 2023: both now keep sea-level pressure and cloud ice, and for 2015 the Vtable is byte-identical to the one used before.
 - **Job scripts.** With `ERF_SETUP` unset they write the same namelists and ERF inputs as before. This was run with the real ungrib and with stand-ins for geogrid, metgrid, real.exe and ERF.
 - **East River.** See [setup/eastriver/README.md](setup/eastriver/README.md). geogrid, metgrid, real.exe and ERF have not run on that grid.
+
+## What was checked in the cloud (2026-12-19)
+
+- **Fetch job.** `run/hrrr_fetch.slurm` ran as a script for both setups with real HRRR hours. For Dry Creek, the cropped December 2015 hour is byte-identical to a wgrib2 crop of the hour fetched on 2026-12-16, ungrib 4.6.0 read it (89 x 88 points, 38 fields), and the cropped grid leaves at least 18 HRRR cells around d01. With `ERF_HRRR_BBOX=none` the file is byte-identical to the 2026-12-16 one, so joining neighbouring records into one request changes nothing in the data. East River: see `setup/eastriver/README.md`.
+- **Dates.** `run/wps_real.slurm` and `run/erf_gpu.slurm` gave the same namelists and ERF inputs with `YYYY-MM-DD_HH` as with `"YYYY-MM-DD HH:00:00"`, and the same as before this change.
+- **Not checked:** the job on Borah itself (the wgrib2 module inside a job, wgrib2 3.1.3, downloads from a compute node), and metgrid on cropped HRRR.

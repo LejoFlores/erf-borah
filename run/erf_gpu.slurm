@@ -20,6 +20,7 @@
 #   ERF_END="YYYY-MM-DD HH:00:00" sbatch -J erf-eastriver -o erf-eastriver-%j.log --export=ALL run/erf_gpu.slurm
 # This job needs the files run/wps_real.slurm writes. To submit both at once, make this one wait for that one:
 #   sbatch --dependency=afterok:<wps_real job id> --kill-on-invalid-dep=yes ... run/erf_gpu.slurm
+# Dates in the WPS job's form (YYYY-MM-DD_HH) are read as well, so one pair of exports serves all the jobs.
 # CPU instead: ERF_EXE=$ERF_ROOT/install-cpu/... sbatch -p bsudfq --gres=none --exclusive -n 48 ... (same script)
 # Restart: ERF_RESTART=chk00123 (a checkpoint directory in $ERF_CASE/erf) sbatch --export=ALL run/erf_gpu.slurm
 set -euo pipefail
@@ -38,6 +39,8 @@ ERF_INPUTS=${ERF_INPUTS:-inputs_$(basename $SETUP_DIR)}
 [ -f $SETUP_DIR/$ERF_INPUTS ] && [ -f $SETUP_DIR/namelist.erf ] || { echo "ERF_SETUP: no $ERF_INPUTS and namelist.erf in $SETUP_DIR" >&2; exit 1; }
 : ${ERF_START:?set ERF_START ("YYYY-MM-DD HH:00:00"); only the Dry Creek setup has default dates}
 : ${ERF_END:?set ERF_END ("YYYY-MM-DD HH:00:00")}
+case "$ERF_START" in ????-??-??_??) ERF_START="${ERF_START:0:10} ${ERF_START:11:2}:00:00";; esac
+case "$ERF_END" in ????-??-??_??) ERF_END="${ERF_END:0:10} ${ERF_END:11:2}:00:00";; esac
 G=gpu; [ "${ERF_GPU:-l40s}" != l40s ] && G=gpu-$ERF_GPU
 ERF_EXE=${ERF_EXE:-$(find $ERF_ROOT/install-$G $ERF_ROOT/build-$G -name 'erf_exec' -type f 2>/dev/null | head -1)}
 [ -n "$ERF_EXE" ] || { echo "no erf_exec in $ERF_ROOT/install-$G: build it with ERF_GPU=${ERF_GPU:-l40s} build/build_gpu.slurm"; exit 1; }

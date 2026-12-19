@@ -54,28 +54,29 @@ Pick dates inside the SAIL deployment (September 2021 to June 2023). Start with 
 cd ~/erf-borah
 export ERF_SETUP=setup/eastriver
 export ERF_CASE=/bsuscratch/$USER/erf/cases/eastriver_test
+export ERF_START=YYYY-MM-DD_HH ERF_END=YYYY-MM-DD_HH
 export ERF_GEOG_DIR=/path/to/WPS_GEOG          # WPS static geography data; job 2 stops at once without it
 export ERF_PYTHON=/path/to/python              # one with netCDF4 and numpy, e.g. the schnaps-forcing env's
 # export ERF_WRF_ENV=/path/to/env.sh           # only for your own WRF/WPS build (see run/wps_real.slurm)
-# 0. The grid, the SAIL sites, and whether the four files in this folder agree (login node, any Python 3)
+# 0. The grid, the SAIL sites, and whether the files in this folder agree (a second or two, any Python 3)
 python3 setup/eastriver/domain_check.py
-# 1. HRRR (login node). An uncropped hour is about 480 MB; with wgrib2 on PATH, --bbox crops it to about 60 MB.
-module load wgrib2/3.1.3/gcc/12.1.0
-python3 setup/hrrr_wps.py --start YYYY-MM-DDTHH --end YYYY-MM-DDTHH --out $ERF_CASE/hrrr --bbox 34.5 -112.0 43.0 -101.5
-# 2. WPS + real.exe
-WPS=$(ERF_START=YYYY-MM-DD_HH ERF_END=YYYY-MM-DD_HH sbatch --parsable --export=ALL run/wps_real.slurm)
+# 1. HRRR, in a job on the short partition: fetched from AWS and cropped to the box in hrrr_bbox, about 60 MB per hour
+HRRR=$(sbatch --parsable --export=ALL run/hrrr_fetch.slurm)
+# 2. WPS + real.exe, started only if job 1 succeeds
+WPS=$(sbatch --parsable --dependency=afterok:$HRRR --kill-on-invalid-dep=yes --export=ALL run/wps_real.slurm)
 # 3. ERF on one L40S, started only if job 2 succeeds
-ERF_START="YYYY-MM-DD HH:00:00" ERF_END="YYYY-MM-DD HH:00:00" sbatch -J erf-eastriver -o erf-eastriver-%j.log \
-  --dependency=afterok:$WPS --kill-on-invalid-dep=yes --export=ALL run/erf_gpu.slurm
+sbatch -J erf-eastriver -o erf-eastriver-%j.log --dependency=afterok:$WPS --kill-on-invalid-dep=yes --export=ALL run/erf_gpu.slurm
 # 4. Once job 2 is done: compare geogrid's output with the grid above, and see the model terrain at the sites
 $ERF_PYTHON setup/eastriver/domain_check.py --geo-em $ERF_CASE/wps
 ```
 
 Three things that are easy to trip over on Borah:
 
-- **`python3`, not `python`.** The login node has no `python` command unless a conda environment is active. Steps 0 and 1 need only the standard library.
-- **The two jobs are chained.** `run/erf_gpu.slurm` needs `wrfinput_d01`, `wrfinput_d02` and `wrfbdy_d01`, which `run/wps_real.slurm` writes at its very end. Submitted side by side, the ERF job can start before those files exist, and then stops. With `--dependency=afterok` it waits, and `--kill-on-invalid-dep=yes` cancels it if the first job fails.
-- **Crop the HRRR.** Without wgrib2 on PATH the fetch keeps whole-CONUS records, and ungrib then writes about 4.8 GB per hour instead of 0.29 GB. The box above leaves at least 33 HRRR cells (about 100 km) around d01 on every side.
+- **`python3`, not `python`.** The login node has no `python` command unless a conda environment is active. Step 0 needs only the standard library.
+- **The three jobs are chained.** Each needs what the one before it writes: the WPS job needs the HRRR files, and `run/erf_gpu.slurm` needs `wrfinput_d01`, `wrfinput_d02` and `wrfbdy_d01`, which `run/wps_real.slurm` writes at its very end. Submitted side by side, a job can start before its inputs exist, and then stops. With `--dependency=afterok` it waits, and `--kill-on-invalid-dep=yes` cancels it if the job before it fails.
+- **The download runs in a job, not on the login node.** `run/hrrr_fetch.slurm` asks for 4 cores on `short` and fetches 4 hours at a time. If it is cut short, submit it again: hours already there are skipped. `ERF_HRRR_REFETCH=1` fetches everything again.
+- **The HRRR is cropped.** The job crops each hour with wgrib2 to the box in `hrrr_bbox` and stops if wgrib2 is missing, because whole-CONUS records make ungrib write about 4.8 GB per hour instead of 0.29 GB. The box leaves at least 33 HRRR cells (about 100 km) around d01 on every side; `domain_check.py` fails if the grid is moved and the box no longer holds it.
+- **One date form.** `ERF_START` and `ERF_END` as `YYYY-MM-DD_HH` serve all three jobs. `"YYYY-MM-DD HH:00:00"` is read too.
 
 ## Files
 
@@ -85,9 +86,10 @@ Three things that are easy to trip over on Borah:
 | `namelist.input` | real.exe template for the two domains |
 | `inputs_eastriver` | ERF inputs: `inputs_drycreek_250m` with this grid, a 3:1 nest, a 15 s step and CO2 for 2021-23 |
 | `namelist.erf` | Noah-MP options, with `wrfinput_d01` and `wrfinput_d02` |
-| `domain_check.py` | Prints the grid and where the SAIL sites fall, checks that the four files above describe the same grid, and with `--geo-em` compares geogrid's output with it |
+| `hrrr_bbox` | The latitude-longitude box HRRR is cropped to for this grid (read by `run/hrrr_fetch.slurm`) |
+| `domain_check.py` | Prints the grid and where the SAIL sites fall, checks that the namelists and the ERF inputs describe the same grid and that the box in `hrrr_bbox` holds d01, and with `--geo-em` compares geogrid's output with it |
 
-The grid is written in three places: `namelist.wps`, `namelist.input` and `inputs_eastriver`. Change them together and run `domain_check.py`; it fails if they disagree.
+The grid is written in three places: `namelist.wps`, `namelist.input` and `inputs_eastriver`. Change them together and run `domain_check.py`; it fails if they disagree, or if d01 comes within half a degree of the edge of the box in `hrrr_bbox`.
 
 ## HRRR in 2021-23
 
@@ -118,6 +120,7 @@ Checked in a cloud container, with real files:
 - **SAIL sites.** The coordinates are the lat, lon and alt variables of ARM files from 2023-01-15 (`gucmetM1.b1`, `gucaosmetS2.a1`, `gucsebsS3.b1`).
 - **HRRR and ungrib.** `hrrr_wps.py` fetched one hour of December 2015 and two hours of January 2023. WPS 4.6.0's ungrib, built with gfortran, ran on them with the Vtable from `hrrr_vtable.py`. The 2023 intermediate files hold sea-level pressure, cloud ice on 50 levels, canopy water and 9 soil levels. With the fixed `setup/Vtable.hrrr` the same 2023 hour had no sea-level pressure, cloud ice or canopy water. For the 2015 hour the written Vtable is byte-identical to `setup/Vtable.hrrr`, and the output holds sea-level pressure and cloud ice as before. The record inventories (`.idx`) of one hour each in December 2021 and February 2022 list the same three names as January 2023.
 - **HRRR crop (added 2026-12-19).** One January 2023 hour cropped with `wgrib2 -small_grib` to the box in the steps (wgrib2 3.8.0; Borah's module is 3.1.3): 484 MB became 59 MB on a 333 x 343 grid, ungrib read it with the same Vtable and wrote the same 39 fields and level counts as for the uncropped hour, and its output shrank from 4.8 GB to 0.29 GB. At the M1 site and at two corners of d01, the nearest grid point has the same coordinates in both files, with the same sea-level pressure and 2 m temperature and a surface height within 0.04 m. The margin around d01 was computed from the cropped grid's own Lambert parameters.
+- **Fetch job (added 2026-12-19).** `run/hrrr_fetch.slurm`, run as a script on 4 cores, fetched and cropped 13 hours of January 2023 in 6.5 minutes (0.8 GB). One of the files is byte-identical to a wgrib2 crop of the same hour fetched by the earlier, one-request-per-record version of `hrrr_wps.py`. ungrib 4.6.0 read all 13 hours; the first and last hold the same 39 fields, including sea-level pressure, cloud ice and canopy water. Submitted again, the job skipped all 13; with one file removed it fetched that hour only.
 - **Job scripts.** `run/wps_real.slurm` and `run/erf_gpu.slurm` ran from start to finish for this setup and for the Dry Creek defaults, with the real ungrib and with stand-ins for geogrid, metgrid, real.exe and ERF that only create placeholder files. This tests the scripts' logic (setup folder, number of domains, dates, Vtable, files copied), not the programs. For Dry Creek the ERF inputs written are the same as before the change.
 - **ERF source, by reading (commit 5fa15bd).** A refinement ratio of 3 is accepted, the nest box in `inputs_eastriver` lands on whole parent cells without snapping, and map factors are read per level for Mercator grids.
 
@@ -125,6 +128,7 @@ Not checked:
 
 - **geogrid, metgrid, real.exe and ERF have not run on this grid.** The host of the WPS static data was not reachable from the container, and the runs belong on Borah. Untested, then: `geog_data_res = 'default'` against Borah's WPS_GEOG, real.exe on this terrain, ERF with a 3:1 nest and these map factors, whether 15 s and 5 s are stable, and GPU memory.
 - **`domain_check.py --geo-em`** has not seen real geogrid output.
+- **`run/hrrr_fetch.slurm` has not run on Borah.** Untested there: loading the wgrib2 module inside a job, wgrib2 3.1.3 (the tests used 3.8.0), and this script's downloads from a compute node. An earlier job of another model did download HRRR from AWS on a `short` node.
 - **The papers that used this grid.** The publisher pages could not be opened from the container, so the grid is matched to the namelist in Rudisill's repository and no paper is cited here for it.
 
 Not here yet: a `namelist.input` and job for running WRF itself on this grid, a finer ERF level around Gothic, and a SCHNAPS setup for the same area.
