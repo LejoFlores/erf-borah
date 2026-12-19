@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the ungrib Vtable for a HRRR file, with the GRIB2 codes that file really uses.
 
-    python setup/hrrr_vtable.py setup/Vtable.hrrr $ERF_CASE/hrrr/hrrr.*.grib2 > Vtable
+    python3 setup/hrrr_vtable.py setup/Vtable.hrrr $ERF_CASE/hrrr/hrrr.*.grib2 > Vtable
 
 ungrib picks records by their GRIB2 codes (discipline, category, parameter, level type), and HRRR has
 changed three of them. Read from files in the AWS archive (6 h forecasts of December 2015 and January 2023):

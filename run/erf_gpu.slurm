@@ -17,7 +17,9 @@
 # given (only Dry Creek has defaults). ERF_SETUP is the folder that holds the inputs file and namelist.erf;
 # the inputs file defaults to inputs_drycreek in setup and to inputs_<folder name> elsewhere.
 #   ERF_SETUP=setup/eastriver ERF_CASE=/bsuscratch/$USER/erf/cases/eastriver_test ERF_START="YYYY-MM-DD HH:00:00" \
-#   ERF_END="YYYY-MM-DD HH:00:00" sbatch -J erf-eastriver --export=ALL run/erf_gpu.slurm
+#   ERF_END="YYYY-MM-DD HH:00:00" sbatch -J erf-eastriver -o erf-eastriver-%j.log --export=ALL run/erf_gpu.slurm
+# This job needs the files run/wps_real.slurm writes. To submit both at once, make this one wait for that one:
+#   sbatch --dependency=afterok:<wps_real job id> --kill-on-invalid-dep=yes ... run/erf_gpu.slurm
 # CPU instead: ERF_EXE=$ERF_ROOT/install-cpu/... sbatch -p bsudfq --gres=none --exclusive -n 48 ... (same script)
 # Restart: ERF_RESTART=chk00123 (a checkpoint directory in $ERF_CASE/erf) sbatch --export=ALL run/erf_gpu.slurm
 set -euo pipefail
@@ -39,6 +41,10 @@ ERF_INPUTS=${ERF_INPUTS:-inputs_$(basename $SETUP_DIR)}
 G=gpu; [ "${ERF_GPU:-l40s}" != l40s ] && G=gpu-$ERF_GPU
 ERF_EXE=${ERF_EXE:-$(find $ERF_ROOT/install-$G $ERF_ROOT/build-$G -name 'erf_exec' -type f 2>/dev/null | head -1)}
 [ -n "$ERF_EXE" ] || { echo "no erf_exec in $ERF_ROOT/install-$G: build it with ERF_GPU=${ERF_GPU:-l40s} build/build_gpu.slurm"; exit 1; }
+# The initial and boundary files named in the inputs file come from run/wps_real.slurm
+for f in $(sed -n 's/^erf\.nc_\(init_file_[0-9]*\|bdy_file\) *= *"\(.*\)".*/\2/p' $SETUP_DIR/$ERF_INPUTS); do
+  [ -f $ERF_CASE/erf/$f ] || { echo "no $f in $ERF_CASE/erf: run/wps_real.slurm writes it. Has that job finished? Its log is erf-wps-real-<job id>.log; sbatch --dependency=afterok:<job id> makes this job wait for it." >&2; exit 1; }
+done
 cd $ERF_CASE/erf
 sed -e "s|__START__|$ERF_START|" -e "s|__END__|$ERF_END|" $SETUP_DIR/$ERF_INPUTS > inputs
 [ -n "${ERF_RESTART:-}" ] && echo "erf.restart = $ERF_RESTART" >> inputs

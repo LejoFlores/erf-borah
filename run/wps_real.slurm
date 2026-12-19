@@ -20,13 +20,18 @@
 # ERF_EXTRA_MODULES="..." loads extra modules that build needs.
 # ERF_REAL_ONLY=1 reruns only real.exe if every met_em file is readable, else reruns metgrid on the
 # existing ungrib output. ERF_METGRID_NP sets metgrid's MPI ranks (default 1: with 16, ranks clashed on the first file).
-# Fetch HRRR first (login node is fine): python setup/hrrr_wps.py ... --out $ERF_CASE/hrrr
+# Fetch HRRR first (login node is fine): python3 setup/hrrr_wps.py ... --out $ERF_CASE/hrrr
+# The job stops in its first seconds if ERF_GEOG_DIR, ERF_CASE, the dates or an HRRR hour is missing, so submit
+# the ERF job to start only if this one succeeds:
+#   WPS=$(... sbatch --parsable --export=ALL run/wps_real.slurm)
+#   ... sbatch --dependency=afterok:$WPS --kill-on-invalid-dep=yes --export=ALL run/erf_gpu.slurm
 set -euo pipefail
 # Variables are ERF_-prefixed so other models' jobs (SCHNAPS, WRF, ParFlow use CASE, START, ...) can't leak in.
 for p in CASE:ERF_CASE SETUP:ERF_SETUP START:ERF_START END:ERF_END ENV_SH:ERF_WRF_ENV GEOG_DIR:ERF_GEOG_DIR GEOGRES:ERF_GEOGRES GEOGRID_TBL:ERF_GEOGRID_TBL UNGRIB_EXE:ERF_UNGRIB_EXE EXTRA_MODULES:ERF_EXTRA_MODULES REAL_ONLY:ERF_REAL_ONLY METGRID_NP:ERF_METGRID_NP; do o=${p%%:*} n=${p#*:}
   [ -n "${!o:-}" ] && [ -z "${!n:-}" ] && echo "note: $o is set but ignored here; this script reads $n"; done
 REPO=$SLURM_SUBMIT_DIR
 : ${ERF_GEOG_DIR:?set ERF_GEOG_DIR to the WPS static geography data}
+[ -d "$ERF_GEOG_DIR" ] || { echo "ERF_GEOG_DIR: $ERF_GEOG_DIR is not a directory" >&2; exit 1; }
 : ${ERF_CASE:?set ERF_CASE}
 ERF_SETUP=${ERF_SETUP:-setup}             # folder in this repository (or an absolute path) with the two namelists
 case $ERF_SETUP in /*) SETUP_DIR=$ERF_SETUP;; *) SETUP_DIR=$REPO/$ERF_SETUP;; esac
@@ -38,6 +43,14 @@ if [ "$ERF_SETUP" = setup ]; then ERF_START=${ERF_START:-2015-12-18_18}; ERF_END
 : ${ERF_START:?set ERF_START (YYYY-MM-DD_HH); only the Dry Creek setup has default dates}
 : ${ERF_END:?set ERF_END (YYYY-MM-DD_HH)}
 ERF_GEOGRES=${ERF_GEOGRES:-default}       # e.g. "schnaps_topo+default" once the SCHNAPS terrain is in ERF_GEOG_DIR
+# Every hour of the window needs its HRRR file before geogrid starts: a missing hour otherwise shows up
+# only after ungrib, as a metgrid error. ERF_REAL_ONLY reuses earlier ungrib or metgrid output instead.
+if [ -z "${ERF_REAL_ONLY:-}" ]; then
+  t=$(date -u -d "${ERF_START:0:10} ${ERF_START:11:2}:00" +%s); e=$(date -u -d "${ERF_END:0:10} ${ERF_END:11:2}:00" +%s); miss=
+  while [ $t -le $e ]; do h=$(date -u -d @$t +%Y%m%d%H); ls $ERF_CASE/hrrr/hrrr.$h.*.grib2 >/dev/null 2>&1 || miss="$miss $h"; t=$((t + 3600)); done
+  [ -z "$miss" ] || { echo "no HRRR file in $ERF_CASE/hrrr for:$miss" >&2
+    echo "fetch them first (login node): python3 setup/hrrr_wps.py --start YYYY-MM-DDTHH --end YYYY-MM-DDTHH --out $ERF_CASE/hrrr" >&2; exit 1; }
+fi
 
 if [ -n "${ERF_WRF_ENV:-}" ]; then
   # Your own WRF/WPS build: env.sh from idaho-summer-precip's build_wrf_wvt.sh sets the modules,
