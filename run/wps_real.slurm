@@ -20,11 +20,13 @@
 # ERF_EXTRA_MODULES="..." loads extra modules that build needs.
 # ERF_REAL_ONLY=1 reruns only real.exe if every met_em file is readable, else reruns metgrid on the
 # existing ungrib output. ERF_METGRID_NP sets metgrid's MPI ranks (default 1: with 16, ranks clashed on the first file).
-# Fetch HRRR first (login node is fine): python3 setup/hrrr_wps.py ... --out $ERF_CASE/hrrr
-# The job stops in its first seconds if ERF_GEOG_DIR, ERF_CASE, the dates or an HRRR hour is missing, so submit
-# the ERF job to start only if this one succeeds:
-#   WPS=$(... sbatch --parsable --export=ALL run/wps_real.slurm)
-#   ... sbatch --dependency=afterok:$WPS --kill-on-invalid-dep=yes --export=ALL run/erf_gpu.slurm
+# Fetch HRRR first, with run/hrrr_fetch.slurm (a job on a compute node; it reads the same ERF_ variables).
+# This job stops in its first seconds if ERF_GEOG_DIR, ERF_CASE, the dates or an HRRR hour is missing, so chain
+# the three jobs: each starts only if the one before it succeeds. With the ERF_ variables exported:
+#   HRRR=$(sbatch --parsable --export=ALL run/hrrr_fetch.slurm)
+#   WPS=$(sbatch --parsable --dependency=afterok:$HRRR --kill-on-invalid-dep=yes --export=ALL run/wps_real.slurm)
+#   sbatch --dependency=afterok:$WPS --kill-on-invalid-dep=yes --export=ALL run/erf_gpu.slurm
+# Dates are YYYY-MM-DD_HH; "YYYY-MM-DD HH:00:00", the form ERF's inputs file takes, is read as well.
 set -euo pipefail
 # Variables are ERF_-prefixed so other models' jobs (SCHNAPS, WRF, ParFlow use CASE, START, ...) can't leak in.
 for p in CASE:ERF_CASE SETUP:ERF_SETUP START:ERF_START END:ERF_END ENV_SH:ERF_WRF_ENV GEOG_DIR:ERF_GEOG_DIR GEOGRES:ERF_GEOGRES GEOGRID_TBL:ERF_GEOGRID_TBL UNGRIB_EXE:ERF_UNGRIB_EXE EXTRA_MODULES:ERF_EXTRA_MODULES REAL_ONLY:ERF_REAL_ONLY METGRID_NP:ERF_METGRID_NP; do o=${p%%:*} n=${p#*:}
@@ -42,6 +44,10 @@ LAST=d0$NDOM                              # the innermost domain
 if [ "$ERF_SETUP" = setup ]; then ERF_START=${ERF_START:-2015-12-18_18}; ERF_END=${ERF_END:-2015-12-19_06}; fi
 : ${ERF_START:?set ERF_START (YYYY-MM-DD_HH); only the Dry Creek setup has default dates}
 : ${ERF_END:?set ERF_END (YYYY-MM-DD_HH)}
+for v in ERF_START ERF_END; do            # one pair of exports serves all three job scripts
+  case "${!v}" in ????-??-??\ ??:00:00) printf -v $v %s "${!v:0:10}_${!v:11:2}";; esac
+  [[ ${!v} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}$ ]] || { echo "$v: '${!v}' is not YYYY-MM-DD_HH" >&2; exit 1; }
+done
 ERF_GEOGRES=${ERF_GEOGRES:-default}       # e.g. "schnaps_topo+default" once the SCHNAPS terrain is in ERF_GEOG_DIR
 # Every hour of the window needs its HRRR file before geogrid starts: a missing hour otherwise shows up
 # only after ungrib, as a metgrid error. ERF_REAL_ONLY reuses earlier ungrib or metgrid output instead.
@@ -49,7 +55,7 @@ if [ -z "${ERF_REAL_ONLY:-}" ]; then
   t=$(date -u -d "${ERF_START:0:10} ${ERF_START:11:2}:00" +%s); e=$(date -u -d "${ERF_END:0:10} ${ERF_END:11:2}:00" +%s); miss=
   while [ $t -le $e ]; do h=$(date -u -d @$t +%Y%m%d%H); ls $ERF_CASE/hrrr/hrrr.$h.*.grib2 >/dev/null 2>&1 || miss="$miss $h"; t=$((t + 3600)); done
   [ -z "$miss" ] || { echo "no HRRR file in $ERF_CASE/hrrr for:$miss" >&2
-    echo "fetch them first (login node): python3 setup/hrrr_wps.py --start YYYY-MM-DDTHH --end YYYY-MM-DDTHH --out $ERF_CASE/hrrr" >&2; exit 1; }
+    echo "fetch them first: sbatch --export=ALL run/hrrr_fetch.slurm (same ERF_ variables), and submit this job with --dependency=afterok:<its job id>" >&2; exit 1; }
 fi
 
 if [ -n "${ERF_WRF_ENV:-}" ]; then

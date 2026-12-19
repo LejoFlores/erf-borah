@@ -2,9 +2,9 @@
 """Check the East River grids: where they are, whether they hold the ARM SAIL sites, and whether the
 WPS, real.exe, ERF and Noah-MP files in this folder still describe the same grids.
 
-    python setup/eastriver/domain_check.py                          # the three checks below
-    python setup/eastriver/domain_check.py --point NAME LAT LON     # one more point (may be repeated)
-    python setup/eastriver/domain_check.py --geo-em $ERF_CASE/wps   # also compare with geogrid's output
+    python3 setup/eastriver/domain_check.py                          # the three checks below
+    python3 setup/eastriver/domain_check.py --point NAME LAT LON     # one more point (may be repeated)
+    python3 setup/eastriver/domain_check.py --geo-em $ERF_CASE/wps   # also compare with geogrid's output
 
 1. Grids. The footprint of every domain in namelist.wps, worked out as WPS does for a Mercator grid on
    WRF's sphere (radius 6,370 km): the reference point is the centre of d01, and a nest starts at the
@@ -14,7 +14,8 @@ WPS, real.exe, ERF and Noah-MP files in this folder still describe the same grid
    The coordinates are the lat, lon and alt variables of ARM files from 2023-01-15 (gucmetM1.b1,
    gucaosmetS2.a1, gucsebsS3.b1).
 3. Files. The grid numbers that must agree across namelist.wps, namelist.input, inputs_eastriver and
-   namelist.erf. Change the grid in one file and this says which of the others no longer match.
+   namelist.erf. Change the grid in one file and this says which of the others no longer match. Also the box
+   in hrrr_bbox, which HRRR is cropped to: it must hold d01 with at least half a degree to spare.
 
 --geo-em DIR compares the corners and map factors in geo_em.d0N.nc with the numbers from step 1 and prints
 the model terrain height at each point. It needs netCDF4 and numpy; the rest needs only the standard library.
@@ -191,6 +192,14 @@ def report_files(wps, doms):
     got = re.findall(r'ERF_SETUP_FILE_(\d+)\s*=\s*"([^"]+)"', nml)
     check(got == [("%02d" % (i + 1), "wrfinput_%s" % d["name"]) for i, d in enumerate(doms)],
           "namelist.erf names wrfinput_d01 to wrfinput_d%02d, one per level" % n)
+    # The HRRR crop keeps the HRRR points inside this latitude-longitude box. metgrid interpolates from them,
+    # so d01 needs room on every side: half a degree is 14 or more of HRRR's 3 km cells.
+    rows = [l.split() for l in open(os.path.join(HERE, "hrrr_bbox")) if l.strip() and not l.lstrip().startswith("#")]
+    la0, lo0, la1, lo1 = [float(v) for v in rows[0]]
+    d = doms[0]
+    room = (d["lat_s"] - la0, la1 - d["lat_n"], d["lon_w"] - lo0, lo1 - d["lon_e"])
+    print("        hrrr_bbox beyond d01: south %.2f, north %.2f, west %.2f, east %.2f degrees" % room)
+    check(min(room) >= 0.5, "hrrr_bbox holds d01 with at least 0.5 degrees on every side")
 
 
 def report_geo_em(folder, proj, doms, points, cells):
