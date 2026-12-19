@@ -140,10 +140,12 @@ fill $SETUP_DIR/namelist.input namelist.input
 ln -sf $ERF_CASE/wps/met_em.d0* .
 for f in $WRF_DIR/run/*.TBL $WRF_DIR/run/*_DATA $WRF_DIR/run/*.formatted; do [ -e $f ] && ln -sf $f .; done
 ulimit -s unlimited          # real.exe segfaults in vertical interpolation with the default 8 MB stack
+rm -f wrfinput_d01.* wrfbdy_d01.qv_only   # an earlier run's hourly files and wrfbdy copy; real.exe writes the rest anew
 mpirun -np ${SLURM_NTASKS:-16} --bind-to core $REALEXE
 tail -2 rsl.out.0000
-# real.exe leaves QCLOUD/QRAIN/QICE/QSNOW/QGRAUP zero in wrfbdy; fill them from the hourly wrfinput files.
-$PY $REPO/setup/wrfbdy_hydrometeors.py wrfbdy_d01 'wrfinput_d01.*'
+# real.exe leaves QCLOUD/QRAIN/QICE/QSNOW/QGRAUP zero in wrfbdy; fill them from the hourly wrfinput files:
+# wrfinput_d01 holds the start time and wrfinput_d01.<date> each later hour, and the fill needs both.
+$PY $REPO/setup/wrfbdy_hydrometeors.py wrfbdy_d01 wrfinput_d01 'wrfinput_d01.*'
 for d in $(seq 1 $NDOM); do cp wrfinput_d0$d $ERF_CASE/erf/; done
 cp wrfbdy_d01 $ERF_CASE/erf/
 echo "ERF inputs ready in $ERF_CASE/erf. Next: sbatch --export=ALL run/erf_gpu.slurm (with the same ERF_SETUP)"
