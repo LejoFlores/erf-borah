@@ -15,7 +15,7 @@ Nothing here has run on Borah yet. The last section lists what was checked and w
 | Latitude | 35.52 to 41.86 N | 36.81 to 40.32 N |
 | Longitude | 110.59 to 102.67 W | 109.10 to 105.09 W |
 | Position in the parent | | starts at d01 cell (44, 47), ratio 3 |
-| ERF time step | 15 s | 5 s |
+| ERF time step | 6 s | 2 s |
 
 The projection is Mercator, true at 38.761 N, with d01 centred on 38.761 N, 106.63 W. Vertically there are 60 levels with the model top at 50 hPa, as at Dry Creek.
 
@@ -41,7 +41,7 @@ The two grids are his exactly: projection, reference point, cell counts, nest po
 | Boundary layer | MYJ (`bl_pbl_physics = 2`) | YSU in ERF on both levels |
 | Radiation | CAM (`ra_lw_physics = ra_sw_physics = 3`) | RRTMGP in ERF |
 | Land surface | Noah-MP | Noah-MP |
-| Time step | Adaptive, 9 to 24 s on d01 and 3 to 8 s on d02 | Fixed, 15 s and 5 s |
+| Time step | Adaptive, 9 to 24 s on d01 and 3 to 8 s on d02 | Fixed, 6 s and 2 s (15 s and 5 s stopped at 80 s: see "First ERF run") |
 | Static data | `geog_data_res = 'modis_lakes+modis_fpar+30s'` | `'default'` |
 
 `namelist.input` in this folder is for real.exe only. Its physics options decide which fields real.exe writes and are the Dry Creek ones.
@@ -84,7 +84,7 @@ Three things that are easy to trip over on Borah:
 | --- | --- |
 | `namelist.wps` | Rudisill's two domains as a WPS template, with HRRR as the forcing |
 | `namelist.input` | real.exe template for the two domains |
-| `inputs_eastriver` | ERF inputs: `inputs_drycreek_250m` with this grid, a 3:1 nest, a 15 s step and CO2 for 2021-23 |
+| `inputs_eastriver` | ERF inputs: `inputs_drycreek_250m` with this grid, a 3:1 nest, a 6 s step, ERF's checks for invalid values switched on, and CO2 for 2021-23 |
 | `namelist.erf` | Noah-MP options, with `wrfinput_d01` and `wrfinput_d02` |
 | `hrrr_bbox` | The latitude-longitude box HRRR is cropped to for this grid (read by `run/hrrr_fetch.slurm`) |
 | `domain_check.py` | Prints the grid and where the SAIL sites fall, checks that the namelists and the ERF inputs describe the same grid and that the box in `hrrr_bbox` holds d01, and with `--geo-em` compares geogrid's output with it |
@@ -108,7 +108,7 @@ HRRR fetched for a SAIL date before this change has no sea-level pressure in it.
 ## Things to know
 
 - **Map factors.** On a Mercator grid the true cell size changes with latitude. A d01 cell is 4.4% wider than 3 km at the south edge and 4.5% narrower at the north edge; d02 cells stay within 2.7% of 1 km. ERF reads the map factors from each wrfinput file, so the model accounts for this. Dry Creek's Lambert grid stays within 0.1% of its nominal size, so this would be the first run here where the map factors matter.
-- **Cost, estimated and not measured.** Level 0 has 3.2 million cells and level 1 has 8.1 million. Per simulated hour that is 6.6 billion cell steps: 1.8 times the Dry Creek 1 km + 250 m setup, and about 9 times fewer than the Dry Creek setup with the 50 m level. The 11.4 million cells held in memory are 1.9 times the three-level Dry Creek case. Whether that fits on one L40S is not known until it runs.
+- **Cost.** Level 0 has 3.2 million cells and level 1 has 8.1 million, and both fit on one L40S (46 GB). In the first run a 15 s level-0 step with its three level-1 steps took 3.9 s of wall time, and 6.4 s when Noah-MP ran (every 30 s of model time); the first checkpoint (4.1 GB) took 284 s to write and the first plotfile (2.2 GB) 12 s. A level-0 step now covers 6 s, so a simulated hour is 600 of them: about 0.8 hours of wall time, and about 10 hours for a 12-hour run. That is an estimate from five timed steps, not a measurement, and the step can be raised again once a run shows how much room there is (the CFL lines in the log).
 - **Terrain.** WPS's default terrain is used for both domains. No finer level around Gothic is set up yet.
 - **Boundary hydrometeors, precipitation phase, output.** As at Dry Creek: see the top-level README.
 
@@ -126,7 +126,7 @@ Checked in a cloud container, with real files:
 
 Not checked:
 
-- **ERF has not run on this grid.** Untested, then: ERF with a 3:1 nest and these map factors, whether 15 s and 5 s are stable, and GPU memory. (geogrid, metgrid and real.exe had not run either on 2026-12-16; they have since, see below.)
+- **ERF has not run on this grid.** Untested, then: ERF with a 3:1 nest and these map factors, whether 15 s and 5 s are stable, and GPU memory. (geogrid, metgrid and real.exe had not run either on 2026-12-16; they have since, and ERF has started: see below.)
 - **The papers that used this grid.** The publisher pages could not be opened from the container, so the grid is matched to the namelist in Rudisill's repository and no paper is cited here for it.
 
 Not here yet: a `namelist.input` and job for running WRF itself on this grid, a finer ERF level around Gothic, and a SCHNAPS setup for the same area.
@@ -136,4 +136,21 @@ Not here yet: a `namelist.input` and job for running WRF itself on this grid, a 
 - **The fetch job ran on Borah**, on a `short` compute node in 5 minutes: the wgrib2 3.1.3 module loads inside the job and downloads from a compute node work. Six hours cropped on Borah with that wgrib2 are byte-identical to the cloud's (3.8.0).
 - **geogrid, ungrib, metgrid and real.exe ran on this grid**, for a 12-hour window in January 2023, with `geog_data_res = 'default'` against Borah's WPS_GEOG, HRRR cropped to `hrrr_bbox`, and WRF 4.3.3's real.exe.
 - **`domain_check.py --geo-em` passes on that geogrid output.** The corners of both domains match the intended ones to 0.00001 degrees, and the map factors run from 0.9582 to 1.0468 on d01 and from 0.9739 to 1.0227 on d02, as computed. Terrain spans 1060 to 4022 m on d01 and 1329 to 4140 m on d02. At the sites the 1 km terrain is 75 to 81 m above the site elevation (M1 2961 m for 2886 m, S2 3217 m for 3137 m, S3 2938 m for 2857 m); on the 3 km grid M1's cell is at 3121 m.
-- **The job then stopped in the boundary fill**, which had not run on real `real.exe` output before. The cause, the fix and what was checked are in the top-level README. ERF has still not run on this grid.
+- **The job then stopped in the boundary fill**, which had not run on real `real.exe` output before. The cause, the fix and what was checked are in the top-level README. ERF started later the same day: next section.
+
+## First ERF run (2026-12-19)
+
+- **What ran.** With the boundary fill fixed, real.exe and the fill were rerun from the existing metgrid files (`ERF_REAL_ONLY=1`, 3.5 minutes); the fill wrote `wrfbdy_d01` inside the job, with the same largest values as the read-only dry run. ERF then started on one L40S. Both levels were set up, which took about 7 minutes, 284 s of it for the first checkpoint. Five level-0 steps of 15 s followed, each with three level-1 steps of 5 s.
+- **Where it stopped.** At 80 s, at the start of the 17th level-1 step, with ERF's message `SurfaceLayer fill_qsurf_with_qsat: failed to convert the authoritative surface potential temperature to absolute temperature`. In the source (commit 5fa15bd) that check runs over water cells only. It fails when density, potential temperature or water vapour in the lowest model cell above one is not a finite number, or when the surface temperature cannot be converted at the pressure computed from them. The 1 km grid has 352 lake cells, and their surface temperatures in `wrfinput_d02` are finite (273.15 to 281.0 K). The likeliest reading is that the model state above a lake cell had become invalid during the step before. The log names neither the cell nor the variable, and does not show when the first bad value appeared.
+- **What ERF's own numbers say about the time step.** At every step ERF prints the largest fixed step its stability estimates allow ("Based on cfl of one"):
+
+  | Limit | 3 km | 1 km |
+  | --- | --- | --- |
+  | Sound waves, with the terrain | 4.3 s | 1.6 s |
+  | Sound waves, without the terrain | 20.3 s | 6.9 s |
+  | Advection, first step | 11.1 s | 4.5 s |
+  | Advection, steps 2 to 6 | 39 to 53 s | 19 to 22 s |
+
+  With 15 s and 5 s and 6 acoustic substeps, a substep was 0.58 and 0.53 of the first row. ERF's own rule for choosing the number of substeps keeps that at 1/3 or less, and it printed `smallest even ratio is: 10` at every step. The first step was 1.35 and 1.11 times the advection limit of the initial state. The Dry Creek run that completed 12 hours stayed well inside both: its substeps were 0.42, 0.22 and 0.14 of the limits of its 1 km, 250 m and 50 m levels, and its steps were never above 0.24 of the advection limit. At Dry Creek the first step's advection limit was also close to the one computed without the terrain (21.1 against 23.6 s at 1 km). Here it was about a fifth of it (11.1 against 58.6 s, and 4.5 against 21.4 s) and rose fourfold after one step, which suggests strong motion along the terrain-following levels in the initial state. ERF's own 3 km example with real data (`Exec/CanonicalTests/Hurricanes`, Katrina) uses 4 s.
+- **What changed.** `inputs_eastriver` now sets 6 s and 2 s: a substep is 0.23 and 0.21 of the sound-wave limit and the first step 0.54 and 0.44 of the advection limit. It also sets `erf.check_for_nans = 2`, so that ERF stops at the first value that is not a number and prints its variable and cell, and `erf.substepping_diag = true`, which prints the acoustic and vertical-advection CFL numbers at every step.
+- **Not known.** Whether the time step was the cause. Nothing in the log rules out the nest edge, the terrain rebuilt from the WRF heights (ERF reported node heights up to 427 m and 239 m away from direct interpolation on the two levels, and first layers as thin as 27 m and 20 m) or the physics. The new settings have not run yet.

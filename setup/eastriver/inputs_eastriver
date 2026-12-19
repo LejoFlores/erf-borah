@@ -51,9 +51,20 @@ erf.amr_terrain_refinement = transform   # the nest keeps its own wrfinput_d02 t
                                          # mesh interpolated from the parent (required with smoothing)
 
 # ---- Time step ----------------------------------------------------------------------------
-erf.fixed_dt     = 15.0                   # 3 km (Rudisill's WRF: adaptive, 9-24 s on d01 and 3-8 s on d02)
-erf.dt_ref_ratio = 3                      # 5 s at 1 km, the step the Dry Creek 1 km level uses
-erf.fixed_mri_dt_ratio = 6
+# 15 s and 5 s stopped 80 s into the first run here (setup/eastriver/README.md, First ERF run). ERF prints its own
+# limits for a fixed step (the log lines after: Based on cfl of one). On this grid they are 4.3 s (3 km) and 1.6 s (1 km) for sound waves
+# over the terrain, and 11 s and 4.5 s for advection of the initial state. With 6 s and 2 s an acoustic substep is 0.23
+# and 0.21 of the first (ERF's own rule is 1/3 or less; 15 s and 5 s gave 0.58 and 0.53), and the first step is 0.54
+# and 0.44 of the second (15 s and 5 s: 1.35 and 1.11). 6 s and 2 s also divide Noah-MP's 30 s step (namelist.erf).
+erf.fixed_dt     = 6.0                    # 3 km (Rudisill's WRF: adaptive, 9-24 s on d01 and 3-8 s on d02;
+                                          # ERF's 3 km Hurricanes/Katrina example: 4 s)
+erf.dt_ref_ratio = 3                      # 2 s at 1 km
+erf.fixed_mri_dt_ratio = 6                # acoustic substeps per step, as at Dry Creek and in ERF's examples
+
+# ---- Checks while this setup is new (ERF's WPS_Test/inputs_wps_ml runs with the first one too) --------------------
+erf.check_for_nans   = 2                  # before and after the dynamics and after the microphysics of every step:
+                                          # stop at the first value that is not a number, naming its variable and cell
+erf.substepping_diag = true               # print the acoustic and vertical-advection CFL numbers at every step
 
 # ---- Numerics (as ERF's WPS examples) ---------------------------------------------------
 erf.dycore_horiz_adv_type  = Upwind_5th
@@ -76,7 +87,7 @@ erf.les_type = None None
 erf.use_coriolis      = true
 erf.variable_coriolis = true
 erf.radiation_model        = "RRTMGP"
-erf.rad_freq_in_steps      = 40           # level-0 steps: every 10 min
+erf.rad_freq_in_steps      = 100          # level-0 steps: every 10 min
 erf.rad_do_subcol_sampling = true
 erf.rad_t_sfc              = 273.0        # required with RRTMGP (aborts if missing)
 erf.co2vmr                 = 0.000418     # SAIL period: Mauna Loa annual means were about 416 ppm (2021) to 421 ppm (2023)
