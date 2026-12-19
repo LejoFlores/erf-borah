@@ -1,8 +1,9 @@
 ! real.exe only (no wrf.exe run): makes wrfinput_d01, wrfinput_d02 and wrfbdy_d01 for ERF on the East River grid
 ! (setup/eastriver/namelist.wps). Same choices as setup/namelist.input for Dry Creek, with two domains:
 ! Morrison (10) keeps QCLOUD/QICE/QRAIN/QSNOW/QGRAUP, Noah-MP (4) its land fields; have_bcs_moist puts moisture
-! into wrfbdy, but real.exe fills only QVAPOR there; all_ic_times writes wrfinput_d01.<date> at every hour so that
-! setup/wrfbdy_hydrometeors.py can fill the hydrometeor boundaries (run/wps_real.slurm does this).
+! into wrfbdy, but real.exe fills only QVAPOR there; all_ic_times writes wrfinput_d01.<date> at every hour after
+! the start (the start time itself is in wrfinput_d01) so that setup/wrfbdy_hydrometeors.py can fill the
+! hydrometeor boundaries (run/wps_real.slurm does this).
 ! The vertical grid is this repository's (61 levels to 50 hPa), not Rudisill's WRF one (50 levels to 100 hPa).
 &time_control
  start_year = __Y0__, __Y0__,
