@@ -108,10 +108,16 @@ ln -sf $WPS_DIR/geogrid/GEOGRID.TBL.ARW geogrid/GEOGRID.TBL 2>/dev/null || ln -s
 [ -n "${ERF_GEOGRID_TBL:-}" ] && ln -sf $ERF_GEOGRID_TBL geogrid/GEOGRID.TBL     # custom table with schnaps_topo
 ln -sf $WPS_DIR/metgrid/METGRID.TBL.ARW metgrid/METGRID.TBL 2>/dev/null || ln -sf $WPS_DIR/metgrid/METGRID.TBL metgrid/
 ncdump -k geo_em.$LAST.nc >/dev/null 2>&1 || par 4 $GEOGRID
+# A nest's own terrain can sit hundreds of metres above or below its parent's along the nest edge, and ERF fills
+# the edge from the parent. WRF blends the two there (blend_terrain); ERF does not, so a setup that has a
+# nest_terrain_blend file (two numbers, WRF's spec_bdy_width and blend_width; 5 5 are WRF's defaults) gets the
+# same blend in geo_em before metgrid. See setup/nest_terrain_blend.py. It reruns safely on blended files.
+if [ -f $SETUP_DIR/nest_terrain_blend ]; then $PY $REPO/setup/nest_terrain_blend.py . $(cat $SETUP_DIR/nest_terrain_blend); fi
 # Nests get met_em files only at the start time, so a full set is all hours of d01 plus one file per nest
 met_ok() { ls met_em.$LAST.* >/dev/null 2>&1 || return 1
            for f in met_em.d0*; do ncdump -k $f >/dev/null 2>&1 || { echo "unreadable: $f" >&2; return 1; }; done; }
-if [ -n "${ERF_REAL_ONLY:-}" ] && met_ok; then
+# met_em files made before a terrain change (a blend added or changed) must be made again
+if [ -n "${ERF_REAL_ONLY:-}" ] && met_ok && $PY $REPO/setup/nest_terrain_blend.py --check-met .; then
   echo "ERF_REAL_ONLY: reusing the existing met_em files"
 else
   if [ -z "${ERF_REAL_ONLY:-}" ] || ! ls HRRR:* >/dev/null 2>&1; then
