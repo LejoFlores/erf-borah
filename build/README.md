@@ -82,6 +82,10 @@ OpenMPI 4.1.6, parallel netCDF 4.9.2 stack from conda-forge (Borah: GCC 12.1, Op
   and Kokkos 3ec81ab (5.1.0), and leaves the October clone untouched. Tested once from scratch and once borrowing
   from a stand-in October clone (a copy of ERF's history up to 5fa15bd). The container's proxy refuses GitHub
   archive downloads, so netcdf-fortran was cloned with git there; on Borah it is already in place.
+  After the first fetch job on Borah stopped at once (its compute node's git is older and lacks
+  `--reference-if-able` and `--dissociate`), the clone step was rewritten with options old git has, and tested
+  again with git 1.8.3.1: same commit and submodules, no link left to the October clone (the new clone works
+  with the October one moved away), and the October clone unchanged.
 - CPU build (`compile.sh cpu`): completed in 32 minutes on 4 cores and installed `erf_exec`, the RRTMGP and
   Noah-MP data in `data-dec18` and `build-info-cpu-dec18.txt`, with no compile errors.
 - CUDA 12.4 build for the L40S (`compile.sh gpu`, sm_89, nvcc 12.4.131 with GCC 12.4 as host compiler): the

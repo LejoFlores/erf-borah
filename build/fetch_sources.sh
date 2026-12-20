@@ -9,10 +9,15 @@ ERF_ROOT=${ERF_ROOT:-/bsuscratch/$USER/erf}; ERF_SRC=$ERF_ROOT/src
 SRC=ERF$ERF_SUFFIX                                   # ERF, or ERF-dec18 with ERF_BUILD=dec18 (build/versions.sh)
 mkdir -p $ERF_SRC && cd $ERF_SRC
 if [ ! -d $SRC ]; then
-  # A second build borrows the history the October clone already has (read only; --dissociate copies it, so the
-  # two clones stay independent) and downloads only the newer commits, instead of all ~1 GB again
-  REF=""; [ $SRC != ERF ] && [ -d ERF/.git ] && REF="--reference-if-able ERF --dissociate"
-  git clone $REF https://github.com/erf-model/ERF.git $SRC
+  if [ $SRC != ERF ] && [ -d $ERF_SRC/ERF/.git ]; then
+    # A second build borrows the history the October clone already has (read only) and downloads only the newer
+    # commits, instead of all ~1 GB again. Then it copies the borrowed objects in and drops the link, so the two
+    # clones stay independent. Written with options old enough for the compute nodes' git (newer git: --dissociate).
+    git clone --reference $ERF_SRC/ERF https://github.com/erf-model/ERF.git $SRC
+    (cd $SRC && git repack -a -d -q && rm -f .git/objects/info/alternates)
+  else
+    git clone https://github.com/erf-model/ERF.git $SRC
+  fi
 fi
 cd $SRC
 git fetch origin && git checkout $ERF_COMMIT
