@@ -23,6 +23,8 @@
 # Dates in the WPS job's form (YYYY-MM-DD_HH) are read as well, so one pair of exports serves all the jobs.
 # CPU instead: ERF_EXE=$ERF_ROOT/install-cpu/... sbatch -p bsudfq --gres=none --exclusive -n 48 ... (same script)
 # Restart: ERF_RESTART=chk00123 (a checkpoint directory in $ERF_CASE/erf) sbatch --export=ALL run/erf_gpu.slurm
+# Two or four GPUs on one node (a gpu-l40 node has 4; AMReX gives each rank its own GPU; the build has no
+# OpenMP, so 2 cores per rank are enough): sbatch -n 4 --gres=gpu:4 -c 2 --mem=32G --export=ALL run/erf_gpu.slurm
 # Current ERF (ERF_BUILD=dec18, built beside the October one; build/versions.sh): ERF_BUILD=dec18 ... sbatch ...
 #   It runs in $ERF_CASE/erf-dec18 on the same wrfinput and wrfbdy files (linked from $ERF_CASE/erf), so the two
 #   builds' output stays apart, and it reads inputs_<setup>_dec18 from the setup folder unless ERF_INPUTS is given.
@@ -76,6 +78,15 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv || echo "nv
 echo "exe: $ERF_EXE"
 echo "inputs: $SETUP_DIR/$ERF_INPUTS  $ERF_START to $ERF_END  (run folder $RUN)"
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}  $(ls /dev/nvidia[0-9]* 2>/dev/null | tr '\n' ' ')"
+# /bsuscratch is NFS, and on NFS OpenMPI's MPI-IO (ompio) locks the whole file around every write. Noah-MP
+# writes its land files collectively (at start-up, with each 3D plotfile, and in checkpoints), so with 2 or 4
+# ranks the East River start-up land files took 8 to 20+ minutes (35 s and 89 s on one rank) instead of a few
+# seconds. The ranks of a one-node job share one NFS client, so the locks protect nothing there; the land files
+# came out byte-identical without them. Do not skip the locks for a job that spans nodes.
+if [ "${SLURM_JOB_NUM_NODES:-1}" = 1 ]; then
+  export OMPI_MCA_fs_ufs_lock_algorithm=${OMPI_MCA_fs_ufs_lock_algorithm:-1}
+fi
+echo "ranks: ${SLURM_NTASKS:-1} on ${SLURM_JOB_NUM_NODES:-1} node(s); OMPI_MCA_fs_ufs_lock_algorithm=${OMPI_MCA_fs_ufs_lock_algorithm:-unset (auto)}"
 # mpirun, not srun: an srun step on Borah doesn't see the job's GPU (CUDA error 100, "no CUDA-capable
 # device"), and Borah's OpenMPI has no Slurm PMI anyway. The SCHNAPS GPU jobs launch the same way.
 rc=0

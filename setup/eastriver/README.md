@@ -215,3 +215,19 @@ Not here yet: a `namelist.input` and job for running WRF itself on this grid, a 
   - On the 1 km level, below the tenth level, the rms vertical wind is 0.9 to 1.3 m/s from 8 h on in every band of rows from the edge. The outermost row is a little above the interior: 1.22 against 1.04 m/s at 9 h, 1.34 against 1.05 m/s at 10 h.
   - At 9 and 10 h the 1 km level's strongest vertical winds are downdrafts of 16 to 17 m/s in the lowest ten levels at its north edge near 40.32 N, 105.50 W, in the lee of the Front Range under westerlies of 14 to 21 m/s; at 11 h the strongest there is 15 m/s, 7 rows in. A mountain wave is plausible there, but it sits on the nest's edge, so it is worth watching in longer runs.
 - **Not known.** Anything past 12 hours, and how the edge behaves in other weather. At about 55 minutes per model hour a whole 84-hour storm needs about 77 hours on one L40S, more than the 48-hour limit of `gpu-l40`: run it as chained jobs from a checkpoint (restarts are exact with this setup) or on 4 GPUs, which has not been tried.
+
+## More GPUs (2026-12-21)
+
+- **What ran.** The same 20 model minutes (200 level-0 steps, 6:00 to 6:20 of the 12-hour window on blended terrain) from the 6-hour checkpoint, on 1, 2 and 4 L40S GPUs of one node, with identical inputs (a 3D plotfile at the end, no checkpoint). The checkpoint was written by the one-GPU run; the 2- and 4-GPU runs read it without trouble.
+- **Speed.** Wall time per level-0 step, mean over the 200 steps, and the medians of the three kinds of step:
+
+  | GPUs | Mean | Plain step | Noah-MP step (every 5th) | Radiation step (3 of 200) | Speed-up | Efficiency |
+  |---|---|---|---|---|---|---|
+  | 1 | 4.91 s | 4.23 s | 6.24 s | 14.6 s | 1.00 | 100 % |
+  | 2 | 3.53 s | 3.13 s | 4.37 s | 9.47 s | 1.39 | 69 % |
+  | 4 | 2.82 s | 2.61 s | 3.22 s | 5.93 s | 1.74 | 44 % |
+
+  Radiation and Noah-MP gain most from more GPUs; the dynamics step least. A whole 84-hour storm on 4 GPUs would take 40 to 44 hours: 40 at this stretch's pace, 44 at the 12-hour run's average pace scaled by this speed-up. That is under the 48-hour limit, but close, so a long storm is safer as chained restart jobs. On 2 GPUs it would take 50 to 55 hours.
+- **Same answer.** At the end of the 20 minutes every field of both levels in the 2- and 4-GPU plotfiles is bit-identical to the one-GPU run's, and so are Noah-MP's land files.
+- **Noah-MP's land files and NFS.** The first 2- and 4-GPU tries never reached the first step: writing the start-up land files took 8 minutes for the 3 km level and over 20 for the 1 km level, against 35 s and 89 s on one GPU. Noah-MP writes these files with collective parallel NetCDF, `/bsuscratch` is NFS, and OpenMPI's MPI-IO (`ompio`) locks the whole file around every write on NFS. `run/erf_gpu.slurm` now sets `OMPI_MCA_fs_ufs_lock_algorithm=1` (no locks) for one-node jobs, whose ranks share one NFS client. With it both land files took about a second on 2 and 4 GPUs and came out byte-identical. The same write happens at every 3D plotfile and in every checkpoint, so the 12-hour run on one GPU also spent about 2 minutes per hourly plotfile on it.
+- **Not known.** Whether checkpoints written on 2 or 4 GPUs restart exactly (none was written here), and why the speed-up is no better. A guess, not tested: each GPU's share of 11.4 million cells is small, and the halo exchange between GPUs goes through host memory because GPU-aware MPI is off.
