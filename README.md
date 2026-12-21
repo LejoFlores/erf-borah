@@ -58,7 +58,8 @@ The defaults cover the wettest 12 h, the same window as the SCHNAPS d01 smoke te
 | `setup/inputs_drycreek`, `setup/namelist.erf` | ERF inputs and Noah-MP options |
 | `setup/eastriver/` | The East River setup: its own `namelist.wps`, `namelist.input`, `inputs_eastriver`, `namelist.erf`, a grid check script and a README |
 | `run/wps_real.slurm` | Runs geogrid, ungrib, metgrid and real.exe. Uses Borah's Intel `wps/4.6.0` and `wrf/4.7.1` modules unless you set `WPS_DIR` and `WRF_DIR` to your own install. `ERF_SETUP` names the folder with the namelists (default `setup`); `ERF_PYTHON` must have netCDF4 and numpy, and the job now checks that before WPS starts. If the setup folder has a `nest_terrain_blend` file, the job blends each nest's terrain into its parent's near the nest edge after geogrid, as WRF does at nest start (`setup/nest_terrain_blend.py`; East River only) |
-| `run/erf_gpu.slurm` | Runs ERF on one L40S. `ERF_RESTART=chkNNNNN` restarts from a checkpoint. `ERF_SETUP` names the folder with the inputs file and `namelist.erf` |
+| `run/erf_gpu.slurm` | Runs ERF on one L40S, or on 2 or 4 of one node's (`-n 4 --gres=gpu:4`). `ERF_RESTART=chkNNNNN` restarts from a checkpoint, `ERF_RESTART=latest` from the newest one, and the job stops at `ERF_END`. `ERF_SETUP` names the folder with the inputs file and `namelist.erf` |
+| `run/erf_chain.sh` | Submits a long run as a chain of ERF jobs of `ERF_SEGMENT_HOURS` each (default 24, on 4 GPUs), each started only if the one before succeeded and restarting from its last checkpoint; `ERF_CHAIN_PREP=1` puts the HRRR and WPS jobs in front. Run it on the login node: it only calls `sbatch` |
 | `analysis/erf_precip.py` | After a run: surface precipitation (rain/snow/graupel accumulations, lowest-cell height) from every plotfile and level into one small NetCDF, plus the WPS grids' lat/lon. Needs only numpy and netCDF4: `python analysis/erf_precip.py $ERF_CASE/erf erf_precip.nc` |
 
 ## Grids

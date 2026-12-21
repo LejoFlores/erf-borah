@@ -23,6 +23,8 @@
 # Dates in the WPS job's form (YYYY-MM-DD_HH) are read as well, so one pair of exports serves all the jobs.
 # CPU instead: ERF_EXE=$ERF_ROOT/install-cpu/... sbatch -p bsudfq --gres=none --exclusive -n 48 ... (same script)
 # Restart: ERF_RESTART=chk00123 (a checkpoint directory in $ERF_CASE/erf) sbatch --export=ALL run/erf_gpu.slurm
+#   ERF_RESTART=latest takes the newest checkpoint there. ERF_END is where this job stops (stop_datetime), so a
+#   long run can be split into jobs that each restart where the one before stopped: run/erf_chain.sh does that.
 # Two or four GPUs on one node (a gpu-l40 node has 4; AMReX gives each rank its own GPU; the build has no
 # OpenMP, so 2 cores per rank are enough): sbatch -n 4 --gres=gpu:4 -c 2 --mem=32G --export=ALL run/erf_gpu.slurm
 # Current ERF (ERF_BUILD=dec18, built beside the October one; build/versions.sh): ERF_BUILD=dec18 ... sbatch ...
@@ -70,6 +72,11 @@ if [ "$RUN" != $ERF_CASE/erf ]; then
 fi
 cd $RUN
 sed -e "s|__START__|$ERF_START|" -e "s|__END__|$ERF_END|" $SETUP_DIR/$ERF_INPUTS > inputs
+if [ "${ERF_RESTART:-}" = latest ]; then        # the newest checkpoint in the run folder (run/erf_chain.sh uses this)
+  ERF_RESTART=$(ls -d chk[0-9]* 2>/dev/null | grep -v '\.old' | sort -V | tail -1 || true)
+  [ -n "$ERF_RESTART" ] && [ -f $ERF_RESTART/Header ] || { echo "ERF_RESTART=latest: no complete checkpoint (chkNNNNN with a Header) in $RUN" >&2; exit 1; }
+  echo "ERF_RESTART=latest: restarting from $ERF_RESTART"
+fi
 [ -n "${ERF_RESTART:-}" ] && echo "erf.restart = $ERF_RESTART" >> inputs
 cp $SETUP_DIR/namelist.erf .
 cp $ERF_ROOT/data$ERF_SUFFIX/NoahmpTable.TBL $ERF_ROOT/data$ERF_SUFFIX/rrtmgp-*.nc .
