@@ -230,4 +230,23 @@ Not here yet: a `namelist.input` and job for running WRF itself on this grid, a 
   Radiation and Noah-MP gain most from more GPUs; the dynamics step least. A whole 84-hour storm on 4 GPUs would take 40 to 44 hours: 40 at this stretch's pace, 44 at the 12-hour run's average pace scaled by this speed-up. That is under the 48-hour limit, but close, so a long storm is safer as chained restart jobs. On 2 GPUs it would take 50 to 55 hours.
 - **Same answer.** At the end of the 20 minutes every field of both levels in the 2- and 4-GPU plotfiles is bit-identical to the one-GPU run's, and so are Noah-MP's land files.
 - **Noah-MP's land files and NFS.** The first 2- and 4-GPU tries never reached the first step: writing the start-up land files took 8 minutes for the 3 km level and over 20 for the 1 km level, against 35 s and 89 s on one GPU. Noah-MP writes these files with collective parallel NetCDF, `/bsuscratch` is NFS, and OpenMPI's MPI-IO (`ompio`) locks the whole file around every write on NFS. `run/erf_gpu.slurm` now sets `OMPI_MCA_fs_ufs_lock_algorithm=1` (no locks) for one-node jobs, whose ranks share one NFS client. With it both land files took about a second on 2 and 4 GPUs and came out byte-identical. The same write happens at every 3D plotfile and in every checkpoint, so the 12-hour run on one GPU also spent about 2 minutes per hourly plotfile on it.
-- **Not known.** Whether checkpoints written on 2 or 4 GPUs restart exactly (none was written here), and why the speed-up is no better. A guess, not tested: each GPU's share of 11.4 million cells is small, and the halo exchange between GPUs goes through host memory because GPU-aware MPI is off.
+- **Restarts on 4 GPUs.** A 4-GPU run from 6:00 wrote checkpoints at 6:03 and 6:06; a second 4-GPU job restarted from the 6:03 one and reached 6:06 with every field of both levels bit-identical, and the same Noah-MP land files.
+- **Not known.** Why the speed-up is no better. A guess, not tested: each GPU's share of 11.4 million cells is small, and the halo exchange between GPUs goes through host memory because GPU-aware MPI is off.
+
+## The whole storm (84 hours) as chained jobs
+
+`run/erf_chain.sh` splits a long run into ERF jobs of `ERF_SEGMENT_HOURS` model hours (default 24) on `ERF_GPUS` GPUs (default 4). Each job stops at the end of its segment (`ERF_END` becomes its `stop_datetime`), where ERF writes a checkpoint, and the next job, started only if that one succeeded, restarts from the newest checkpoint (`ERF_RESTART=latest`). For the January 2023 storm, 3 hours before the first SAIL precipitation hour to 3 hours after the last:
+
+```bash
+cd ~/erf-borah && git pull
+export ERF_SETUP=setup/eastriver
+export ERF_CASE=/bsuscratch/$USER/erf/cases/eastriver_ev203_84h
+export ERF_START=2023-01-14_18 ERF_END=2023-01-18_06
+export ERF_GEOG_DIR=/path/to/WPS_GEOG ERF_WRF_ENV=/path/to/env.sh ERF_PYTHON=/path/to/python
+ERF_CHAIN_PREP=1 ERF_EXCLUDE=<node with a faulty GPU, if any> bash run/erf_chain.sh
+```
+
+That is an HRRR job (85 hours), a WPS + real.exe job, and four ERF jobs of 24, 24, 24 and 12 model hours, each with a 24-hour wall limit (about 12 to 13 hours expected for 24 model hours on 4 L40S). `ERF_CHAIN_DRYRUN=1` prints the `sbatch` commands without submitting them.
+
+- **If a job fails or runs out of time**, the jobs after it are cancelled. Fix the cause, then resume from the newest checkpoint in `$ERF_CASE/erf` (written every 6 model hours and where each job stopped): `ERF_RESUME_FROM=YYYY-MM-DD_HH bash run/erf_chain.sh`, with that checkpoint's time.
+- **Output.** Hourly plotfiles of both levels (about 2.2 GB each), Noah-MP land files (53 MB an hour) and a checkpoint every 6 hours (4.4 GB): about 250 GB for 84 hours, plus about 40 GB of WPS files.
